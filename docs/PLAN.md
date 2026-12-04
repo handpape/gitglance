@@ -86,3 +86,8 @@
 - 2026-12-04: (2단계) 주기 재스캔과 그 에러는 Log 에 남기지 않음 (10초마다 쌓이지 않게). 시작 스캔과 `r` 만 `scan  N repos (0.7s)` 와 저장소별 에러를 기록.
 - 2026-12-04: (2단계) `auto-fetch Nm` 헤더 표시는 fetch 가 구현되는 4단계에서 켠다 (지금은 설정값이 있어도 숨김). 루트가 여러 개면 헤더에 `, ` 로 이어 표시.
 - 2026-12-04: (2단계) 완료 확인: `~/devbox` 62개 저장소 TUI 스캔 0.7초, `.git/HEAD` 를 깨뜨린 임시 저장소는 그 행만 `! error`, 없는 루트는 종료 코드 1.
+- 2026-12-04: (3단계 데이터) `scan/detail.rs` — `fill_detail`·`file_diff`·`toggle_stage`. 줄 수는 HEAD↔index, index↔workdir diff 두 번을 한 번씩만 만들고 `Patch::line_stats` 로 파일별로 셈. 4MB 넘는 파일은 바이너리 취급(None), 파일 2000개 넘으면 나머지는 None (거대한 untracked 폴더 대비).
+- 2026-12-04: (3단계 데이터) untracked 폴더 항목(`dir/`)의 줄 수는 안쪽 텍스트 파일 합 (.gitignore 반영, 바이너리 제외, 텍스트가 없으면 None). `file_diff(.., "dir/", false)` 는 파일마다 경로 Meta 줄 + 전체 Add, `toggle_stage("dir/")` 는 안쪽 전체 add / index 에서 그 아래 전부 되돌림.
+- 2026-12-04: (3단계 데이터) diff 의 파일 헤더(`diff --git`, `---/+++`)는 넣지 않음 (경로는 패널 제목에 있음). 끝 개행 없음은 Meta `\ No newline at end of file`. pathspec 은 glob 해석을 끈 정확한 경로. CR 은 줄 끝에서 뗌.
+- 2026-12-04: (3단계 데이터) `activity_14d` 는 `refs/heads/*` + (detached 면) HEAD 를 committer 시각순 revwalk, 14일 창 밖 커밋을 만나면 중단. 날짜는 `chrono::Local` 기준, 미래 시각 커밋은 버림. 커밋 시각이 뒤섞인(시계 틀린) 이력에선 창 안 커밋 일부를 놓칠 수 있음.
+- 2026-12-04: (3단계 데이터) unstage 는 `reset_default` 대신 HEAD 트리 항목으로 index 항목을 직접 되돌림 (stat 0, pathspec glob 문제 없음). HEAD 에 없거나 커밋이 없으면 `remove_path`. `detail.rs` 에 임시 `#![allow(dead_code)]` — worker/app 에 연결하면 지운다.

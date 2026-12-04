@@ -1,5 +1,6 @@
 //! 루트 폴더에서 저장소 찾기 (SPEC 2장) + 병렬 수집.
 
+pub mod detail;
 pub mod repo;
 pub mod status;
 
