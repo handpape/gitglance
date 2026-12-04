@@ -70,7 +70,9 @@ fn seconds_ago(secs: i64) -> String {
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let mut info = format!("{} repos", app.repos.len());
-    if let Some((done, total)) = app.scanning {
+    if let Some((done, total)) = app.fetching {
+        info.push_str(&format!(" · fetching… {done}/{total}"));
+    } else if let Some((done, total)) = app.scanning {
         info.push_str(&format!(" · scanning… {done}/{total}"));
     } else if let Some(t) = app.last_scan {
         info.push_str(&format!(" · scanned {} ago", seconds_ago(app.now - t)));

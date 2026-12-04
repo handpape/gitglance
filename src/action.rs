@@ -21,6 +21,8 @@ pub enum KeyContext {
     Detail,
     /// 확인 팝업
     Confirm,
+    /// 일괄 push 팝업
+    PushModal,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +95,40 @@ pub enum Action {
         repo: PathBuf,
         message: String,
     },
+
+    // ── 4단계: 네트워크·쓰기 ──
+    /// `f` 모든 저장소 fetch
+    FetchAll,
+    /// `p` (상세) 현재 브랜치 push 확인
+    AskPush,
+    /// `d` (상세) 병합된 브랜치 삭제 확인
+    AskDeleteMerged,
+    /// `P` 일괄 push 팝업
+    OpenPushModal,
+    ModalToggle,
+    ModalSelectAll,
+    /// `⏎` push 시작, 끝났으면 닫기
+    ModalSubmit,
+    ModalClose,
+    FetchDone {
+        path: PathBuf,
+        result: Result<(), String>,
+        info: Box<RepoInfo>,
+    },
+    FetchAllDone {
+        millis: u64,
+    },
+    PushDone {
+        repo: PathBuf,
+        branch: String,
+        result: Result<(), String>,
+        info: Box<RepoInfo>,
+    },
+    BranchesDeleted {
+        repo: PathBuf,
+        results: Vec<(String, Result<(), String>)>,
+        info: Box<RepoInfo>,
+    },
 }
 
 impl Action {
@@ -108,6 +144,15 @@ impl Action {
             KeyContext::Confirm => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => Some(Action::ConfirmYes),
                 KeyCode::Esc | KeyCode::Char('n') => Some(Action::ConfirmNo),
+                _ => None,
+            },
+            KeyContext::PushModal => match key.code {
+                KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
+                KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
+                KeyCode::Char(' ') => Some(Action::ModalToggle),
+                KeyCode::Char('a') => Some(Action::ModalSelectAll),
+                KeyCode::Enter => Some(Action::ModalSubmit),
+                KeyCode::Esc => Some(Action::ModalClose),
                 _ => None,
             },
             KeyContext::Filter => match key.code {
@@ -136,6 +181,9 @@ impl Action {
                 KeyCode::Char('3') => Some(Action::SetDetailTab(DetailTab::Commits)),
                 KeyCode::Char('4') => Some(Action::SetDetailTab(DetailTab::Stash)),
                 KeyCode::Char('r') => Some(Action::Rescan),
+                KeyCode::Char('f') => Some(Action::FetchAll),
+                KeyCode::Char('p') => Some(Action::AskPush),
+                KeyCode::Char('d') => Some(Action::AskDeleteMerged),
                 _ => None,
             },
             KeyContext::Dashboard => match key.code {
@@ -153,6 +201,8 @@ impl Action {
                 KeyCode::Esc => Some(Action::ClearFilter),
                 KeyCode::Char('r') => Some(Action::Rescan),
                 KeyCode::Enter => Some(Action::OpenDetail),
+                KeyCode::Char('f') => Some(Action::FetchAll),
+                KeyCode::Char('P') => Some(Action::OpenPushModal),
                 _ => None,
             },
         }

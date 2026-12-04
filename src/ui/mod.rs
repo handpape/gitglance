@@ -15,6 +15,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::Dashboard => dashboard::draw(frame, app),
         Screen::Detail => detail::draw(frame, app),
     }
+    if let Some(m) = &app.push_modal {
+        push_modal::draw(frame, m, app.spinner);
+    }
     if let Some(c) = &app.confirm {
         widgets::confirm_popup(frame, &c.title, &c.lines, &c.verb, c.danger);
     }
@@ -243,5 +246,44 @@ mod tests {
             let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
             t.draw(|f| draw(f, &app)).unwrap();
         }
+    }
+
+    #[test]
+    fn snapshot_push_modal() {
+        let mut app = demo::app();
+        app.update(Action::OpenPushModal);
+        insta::assert_snapshot!(render(&app).backend());
+    }
+
+    #[test]
+    fn push_modal_progress_and_close() {
+        let mut app = demo::app();
+        app.update(Action::OpenPushModal);
+        app.update(Action::ModalSubmit);
+        let t = text(&render(&app));
+        assert!(t.contains("pushing…"), "spinner while pushing");
+        let rows = app.push_modal.as_ref().unwrap().rows.clone();
+        for (i, r) in rows.iter().filter(|r| r.checked).enumerate() {
+            let result = if i == 0 {
+                Ok(())
+            } else {
+                Err("rejected (non-fast-forward)".into())
+            };
+            app.update(Action::PushDone {
+                repo: r.path.clone(),
+                branch: r.branch.clone(),
+                result,
+                info: Box::new(
+                    demo::repos()
+                        .into_iter()
+                        .find(|d| d.path == r.path)
+                        .unwrap(),
+                ),
+            });
+        }
+        let t = text(&render(&app));
+        assert!(t.contains("✓ pushed"));
+        assert!(t.contains("✗ rejected"));
+        assert!(t.contains("Close"));
     }
 }

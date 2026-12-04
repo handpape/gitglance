@@ -113,6 +113,58 @@ pub enum Job {
         file: String,
         staged: bool,
     },
+    FetchAll(Vec<PathBuf>),
+    Push {
+        repo: PathBuf,
+        branch: String,
+        has_upstream: bool,
+    },
+    DeleteBranches {
+        repo: PathBuf,
+        names: Vec<String>,
+    },
+}
+
+/// 일괄 push 팝업의 행 상태
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushState {
+    Idle,
+    Pushing,
+    Pushed,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRow {
+    pub path: PathBuf,
+    pub name: String,
+    pub branch: String,
+    /// `origin/main`, 새 브랜치면 None
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    /// 커밋 안 한 변경이 있음 (push 되지 않고 남는다는 경고용)
+    pub dirty: bool,
+    pub checked: bool,
+    pub state: PushState,
+}
+
+/// 화면 3 — 일괄 push 확인
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushModal {
+    pub rows: Vec<PushRow>,
+    pub sel: usize,
+    /// push 를 시작했는지 (시작 후엔 선택 변경 불가)
+    pub started: bool,
+}
+
+impl PushModal {
+    pub fn checked_count(&self) -> usize {
+        self.rows.iter().filter(|r| r.checked).count()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.started && !self.rows.iter().any(|r| r.state == PushState::Pushing)
+    }
 }
 
 /// 확인 팝업. ⏎ 면 `job` 실행.
@@ -246,6 +298,14 @@ pub struct App {
     detail_stale: HashSet<PathBuf>,
     /// 요청해 둔 diff (repo, file, staged)
     diff_pending: Option<(PathBuf, String, bool)>,
+    /// fetch all 진행 중이면 (완료 수, 전체 수)
+    pub fetching: Option<(usize, usize)>,
+    fetch_failed: usize,
+    /// 마지막 fetch all 시작 시각 (자동 fetch 주기 계산)
+    last_fetch: Option<UnixTime>,
+    pub push_modal: Option<PushModal>,
+    /// 스피너 프레임 (Tick 마다 하나씩)
+    pub spinner: usize,
 }
 
 impl Default for App {
@@ -279,6 +339,11 @@ impl Default for App {
             detail_failed: HashSet::new(),
             detail_stale: HashSet::new(),
             diff_pending: None,
+            fetching: None,
+            fetch_failed: 0,
+            last_fetch: None,
+            push_modal: None,
+            spinner: 0,
         }
     }
 }
@@ -396,6 +461,8 @@ impl App {
     pub fn key_context(&self) -> KeyContext {
         if self.confirm.is_some() {
             KeyContext::Confirm
+        } else if self.push_modal.is_some() {
+            KeyContext::PushModal
         } else if self.filter_input.is_some() {
             KeyContext::Filter
         } else if self.screen == Screen::Detail {
@@ -580,6 +647,9 @@ impl App {
 
     fn apply(&mut self, action: Action) {
         let was_g = std::mem::take(&mut self.pending_g);
+        if self.push_modal.is_some() && self.apply_modal(&action) {
+            return;
+        }
         if self.screen == Screen::Detail && self.apply_detail(&action, was_g) {
             return;
         }
@@ -629,6 +699,14 @@ impl App {
             Action::Tick { now, clock } => {
                 self.now = now;
                 self.clock = clock;
+                self.spinner = self.spinner.wrapping_add(1);
+                if self.auto_fetch_minutes > 0 {
+                    // 시작 직후엔 fetch 하지 않고 주기만큼 기다린다
+                    let since = *self.last_fetch.get_or_insert(now);
+                    if now - since >= i64::from(self.auto_fetch_minutes) * 60 {
+                        self.start_fetch_all(false);
+                    }
+                }
                 let due = self
                     .last_scan
                     .is_some_and(|t| now - t >= self.refresh_seconds as i64);
@@ -731,7 +809,127 @@ impl App {
                 let name = repo_name(&repo);
                 self.log_now(&name, message, LogKind::Error);
             }
-            // 상세 화면 전용 키는 대시보드에서 무시
+            Action::FetchAll => self.start_fetch_all(true),
+            Action::OpenPushModal => self.open_push_modal(),
+            Action::FetchDone { path, result, info } => {
+                if let Some((done, _)) = &mut self.fetching {
+                    *done += 1;
+                }
+                let name = info.name.clone();
+                match result {
+                    Err(e) => {
+                        self.fetch_failed += 1;
+                        self.log_now(&name, e, LogKind::Error);
+                    }
+                    Ok(()) => {
+                        let before = self
+                            .repos
+                            .iter()
+                            .find(|r| r.path == path)
+                            .map_or(0, |r| r.behind);
+                        if info.behind > before {
+                            let up = info.upstream.clone().unwrap_or_else(|| "remote".into());
+                            let n = info.behind - before;
+                            let s = if n == 1 { "" } else { "s" };
+                            self.log_now(
+                                &name,
+                                format!("{n} new commit{s} on {up}"),
+                                LogKind::Remote,
+                            );
+                        }
+                    }
+                }
+                self.replace_repo(*info);
+            }
+            Action::FetchAllDone { millis } => {
+                let total = self.fetching.take().map_or(0, |(_, t)| t);
+                let failed = std::mem::take(&mut self.fetch_failed);
+                let secs = millis as f64 / 1000.0;
+                if failed == 0 {
+                    self.log_now(
+                        "fetch",
+                        format!("{total} repos ok ({secs:.1}s)"),
+                        LogKind::Success,
+                    );
+                } else {
+                    let ok = total - failed;
+                    self.log_now(
+                        "fetch",
+                        format!("{ok} ok, {failed} failed ({secs:.1}s)"),
+                        LogKind::Warning,
+                    );
+                }
+            }
+            Action::PushDone {
+                repo,
+                branch,
+                result,
+                info,
+            } => {
+                let name = info.name.clone();
+                let target = info
+                    .upstream
+                    .clone()
+                    .unwrap_or_else(|| format!("origin/{branch}"));
+                let state = match &result {
+                    Ok(()) => {
+                        self.log_now(
+                            &name,
+                            format!("pushed {branch} → {target}"),
+                            LogKind::Success,
+                        );
+                        PushState::Pushed
+                    }
+                    Err(e) => {
+                        self.log_now(&name, format!("push failed: {e}"), LogKind::Error);
+                        PushState::Failed(e.clone())
+                    }
+                };
+                if let Some(m) = &mut self.push_modal {
+                    if let Some(row) = m.rows.iter_mut().find(|r| r.path == repo) {
+                        row.state = state;
+                    }
+                }
+                if info.error.is_none() {
+                    self.replace_repo(*info);
+                    self.clamp_detail();
+                }
+            }
+            Action::BranchesDeleted {
+                repo: _,
+                results,
+                info,
+            } => {
+                let name = info.name.clone();
+                let deleted: Vec<&str> = results
+                    .iter()
+                    .filter(|(_, r)| r.is_ok())
+                    .map(|(b, _)| b.as_str())
+                    .collect();
+                if !deleted.is_empty() {
+                    self.log_now(
+                        &name,
+                        format!("deleted {}", deleted.join(", ")),
+                        LogKind::Success,
+                    );
+                }
+                for (b, r) in &results {
+                    if let Err(e) = r {
+                        self.log_now(&name, format!("{b}: {e}"), LogKind::Error);
+                    }
+                }
+                if info.error.is_none() {
+                    self.replace_repo(*info);
+                    self.clamp_detail();
+                }
+            }
+            // 팝업·상세 화면 전용 키는 여기서 무시
+            Action::ModalToggle
+            | Action::ModalSelectAll
+            | Action::ModalSubmit
+            | Action::ModalClose
+            | Action::AskPush
+            | Action::AskDeleteMerged => {}
             Action::Back
             | Action::NextPanel
             | Action::PrevPanel
@@ -806,6 +1004,192 @@ impl App {
                 }
             }
             Action::ToggleStage => self.ask_toggle_stage(),
+            Action::AskPush => self.ask_push(),
+            Action::AskDeleteMerged => self.ask_delete_merged(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+impl App {
+    /// 스캔이 아닌 경로(fetch·push 뒤)로 다시 읽은 행을 넣는다.
+    fn replace_repo(&mut self, mut info: RepoInfo) {
+        match self.repos.iter_mut().find(|r| r.path == info.path) {
+            Some(slot) => {
+                if info.activity_14d.is_none() && slot.activity_14d.is_some() {
+                    carry_detail(slot, &mut info);
+                    self.detail_stale.insert(info.path.clone());
+                }
+                *slot = info;
+            }
+            None => self.repos.push(info),
+        }
+    }
+
+    fn start_fetch_all(&mut self, manual: bool) {
+        if self.fetching.is_some() {
+            return;
+        }
+        let paths: Vec<PathBuf> = self
+            .repos
+            .iter()
+            .filter(|r| r.error.is_none() && r.has_remote)
+            .map(|r| r.path.clone())
+            .collect();
+        self.last_fetch = Some(self.now);
+        if paths.is_empty() {
+            if manual {
+                self.log_now(
+                    "fetch",
+                    "no repositories with a remote".into(),
+                    LogKind::Info,
+                );
+            }
+            return;
+        }
+        self.fetching = Some((0, paths.len()));
+        self.fetch_failed = 0;
+        self.jobs.push(Job::FetchAll(paths));
+    }
+
+    fn ask_push(&mut self) {
+        let Some(r) = self.detail_repo() else { return };
+        let name = r.name.clone();
+        let problem = if !r.has_remote {
+            Some("no remote to push to")
+        } else if r.detached {
+            Some("detached HEAD — check out a branch to push")
+        } else if r.upstream.is_some() && r.ahead == 0 {
+            Some("nothing to push")
+        } else {
+            None
+        };
+        if let Some(msg) = problem {
+            self.log_now(&name, msg.into(), LogKind::Info);
+            return;
+        }
+        let r = self.detail_repo().expect("checked above");
+        let mut lines = match &r.upstream {
+            Some(up) => vec![format!(
+                "{}  →  {up}    ↑{} commit{}",
+                r.branch,
+                r.ahead,
+                if r.ahead == 1 { "" } else { "s" }
+            )],
+            None => vec![
+                format!("{}  →  origin/{}  (new branch)", r.branch, r.branch),
+                format!("Runs git push -u origin {}", r.branch),
+            ],
+        };
+        if r.modified + r.untracked > 0 {
+            lines.push("Uncommitted changes stay local — only commits are pushed.".into());
+        }
+        self.confirm = Some(Confirm {
+            title: format!("Push {name}"),
+            lines,
+            verb: "Push".into(),
+            danger: true,
+            job: Job::Push {
+                repo: r.path.clone(),
+                branch: r.branch.clone(),
+                has_upstream: r.upstream.is_some(),
+            },
+        });
+    }
+
+    fn ask_delete_merged(&mut self) {
+        let Some(r) = self.detail_repo() else { return };
+        let names = crate::git_cli::deletable_branches(r);
+        let (path, name) = (r.path.clone(), r.name.clone());
+        if names.is_empty() {
+            self.log_now(&name, "no merged branches to delete".into(), LogKind::Info);
+            return;
+        }
+        let mut lines: Vec<String> = names.iter().map(|n| format!("  {n}")).collect();
+        lines.push(String::new());
+        lines.push("Runs git branch -d (git refuses unmerged branches).".into());
+        let n = names.len();
+        self.confirm = Some(Confirm {
+            title: "Delete merged branches".into(),
+            lines,
+            verb: format!("Delete {n}"),
+            danger: true,
+            job: Job::DeleteBranches { repo: path, names },
+        });
+    }
+
+    fn open_push_modal(&mut self) {
+        let mut candidates: Vec<&RepoInfo> = self
+            .repos
+            .iter()
+            .filter(|r| r.error.is_none() && !r.detached && r.has_remote)
+            .filter(|r| r.ahead > 0 || r.upstream.is_none())
+            .collect();
+        // 기본 선택(upstream 있음) 먼저, 그 안에선 최근 활동 순 (DESIGN 5장 예시 순서)
+        candidates.sort_by_key(|r| (r.upstream.is_none(), std::cmp::Reverse(r.last_activity)));
+        let rows: Vec<PushRow> = candidates
+            .into_iter()
+            .map(|r| PushRow {
+                path: r.path.clone(),
+                name: r.name.clone(),
+                branch: r.branch.clone(),
+                upstream: r.upstream.clone(),
+                ahead: r.ahead,
+                dirty: r.modified + r.untracked + r.conflicted > 0,
+                // upstream 있는 것만 기본 선택 (SPEC 5장)
+                checked: r.upstream.is_some(),
+                state: PushState::Idle,
+            })
+            .collect();
+        if rows.is_empty() {
+            self.log_now("push", "nothing to push".into(), LogKind::Info);
+            return;
+        }
+        self.push_modal = Some(PushModal {
+            rows,
+            sel: 0,
+            started: false,
+        });
+    }
+
+    /// 일괄 push 팝업이 처리한 Action 이면 true
+    fn apply_modal(&mut self, action: &Action) -> bool {
+        let Some(m) = self.push_modal.as_mut() else {
+            return false;
+        };
+        match action {
+            Action::MoveUp => m.sel = m.sel.saturating_sub(1),
+            Action::MoveDown => m.sel = (m.sel + 1).min(m.rows.len().saturating_sub(1)),
+            Action::ModalToggle if !m.started => {
+                if let Some(r) = m.rows.get_mut(m.sel) {
+                    r.checked = !r.checked;
+                }
+            }
+            Action::ModalSelectAll if !m.started => {
+                let all = m.rows.iter().all(|r| r.checked);
+                for r in &mut m.rows {
+                    r.checked = !all;
+                }
+            }
+            Action::ModalSubmit => {
+                if m.finished() {
+                    self.push_modal = None;
+                } else if !m.started && m.checked_count() > 0 {
+                    m.started = true;
+                    for r in m.rows.iter_mut().filter(|r| r.checked) {
+                        r.state = PushState::Pushing;
+                        self.jobs.push(Job::Push {
+                            repo: r.path.clone(),
+                            branch: r.branch.clone(),
+                            has_upstream: r.upstream.is_some(),
+                        });
+                    }
+                }
+            }
+            // 진행 중에 닫아도 push 는 계속되고 결과는 Log 에 남는다
+            Action::ModalClose => self.push_modal = None,
+            Action::ModalToggle | Action::ModalSelectAll => {}
             _ => return false,
         }
         true
@@ -1040,5 +1424,179 @@ mod tests {
         app.update(Action::ScanStarted { total: 0 });
         app.update(Action::ScanFinished { millis: 1 });
         assert!(app.log.is_empty(), "periodic scans are not logged");
+    }
+
+    fn ok_info(path: &str, behind: usize) -> Box<RepoInfo> {
+        let mut r = repo_at(path);
+        r.has_remote = true;
+        r.upstream = Some("origin/main".into());
+        r.behind = behind;
+        r
+    }
+
+    #[test]
+    fn fetch_all_logs_new_commits_and_summary() {
+        let mut app = App::new();
+        app.clock = "12:00:00".into();
+        app.repos = vec![*ok_info("/a", 0), *ok_info("/b", 0)];
+        app.update(Action::FetchAll);
+        assert_eq!(app.fetching, Some((0, 2)));
+        let fetches = |app: &App| {
+            app.jobs
+                .iter()
+                .filter(|j| matches!(j, Job::FetchAll(p) if p.len() == 2))
+                .count()
+        };
+        assert_eq!(fetches(&app), 1);
+        app.update(Action::FetchAll); // 진행 중 재요청 무시
+        assert_eq!(fetches(&app), 1);
+        app.update(Action::FetchDone {
+            path: "/a".into(),
+            result: Ok(()),
+            info: ok_info("/a", 3),
+        });
+        app.update(Action::FetchDone {
+            path: "/b".into(),
+            result: Err("could not read from remote".into()),
+            info: ok_info("/b", 0),
+        });
+        app.update(Action::FetchAllDone { millis: 1800 });
+        assert_eq!(app.fetching, None);
+        assert_eq!(app.repos[0].behind, 3);
+        let msgs: Vec<_> = app
+            .log
+            .iter()
+            .map(|e| (e.message.as_str(), e.kind))
+            .collect();
+        assert_eq!(
+            msgs,
+            [
+                ("1 ok, 1 failed (1.8s)", LogKind::Warning),
+                ("could not read from remote", LogKind::Error),
+                ("3 new commits on origin/main", LogKind::Remote),
+            ]
+        );
+    }
+
+    #[test]
+    fn auto_fetch_waits_one_interval() {
+        let mut app = App::new();
+        app.auto_fetch_minutes = 5;
+        app.repos = vec![*ok_info("/a", 0)];
+        let tick = |now| Action::Tick {
+            now,
+            clock: String::new(),
+        };
+        app.update(tick(1000));
+        assert!(app.fetching.is_none());
+        app.update(tick(1000 + 299));
+        assert!(app.fetching.is_none());
+        app.update(tick(1000 + 300));
+        assert!(app.fetching.is_some());
+    }
+
+    #[test]
+    fn push_needs_confirmation() {
+        let mut app = demo::app();
+        app.update(Action::OpenDetail); // keybar ↑2
+        app.jobs.clear();
+        app.update(Action::AskPush);
+        let c = app.confirm.clone().expect("confirm popup");
+        assert!(c.danger);
+        assert!(c.lines[0].contains("main  →  origin/main"));
+        assert!(app.jobs.is_empty(), "nothing runs before confirmation");
+        app.update(Action::ConfirmYes);
+        assert_eq!(
+            app.jobs,
+            [Job::Push {
+                repo: c_path(&app),
+                branch: "main".into(),
+                has_upstream: true
+            }]
+        );
+    }
+
+    fn c_path(app: &App) -> PathBuf {
+        app.detail.as_ref().unwrap().path.clone()
+    }
+
+    #[test]
+    fn push_new_branch_uses_set_upstream_and_cancel_runs_nothing() {
+        let mut app = demo::app();
+        app.update(Action::MoveDown); // trikey: upstream 없음
+        app.update(Action::OpenDetail);
+        app.jobs.clear();
+        app.update(Action::AskPush);
+        let c = app.confirm.clone().unwrap();
+        assert!(c
+            .lines
+            .iter()
+            .any(|l| l.contains("git push -u origin feat/triple-tap")));
+        app.update(Action::ConfirmNo);
+        assert!(app.confirm.is_none());
+        assert!(app.jobs.is_empty());
+    }
+
+    #[test]
+    fn delete_merged_lists_only_deletable() {
+        let mut app = demo::app();
+        app.update(Action::OpenDetail); // keybar: fix/menu-flicker merged
+        app.jobs.clear();
+        app.update(Action::AskDeleteMerged);
+        let c = app.confirm.clone().unwrap();
+        assert_eq!(c.verb, "Delete 1");
+        assert!(
+            matches!(&c.job, Job::DeleteBranches { names, .. } if names == &["fix/menu-flicker"])
+        );
+    }
+
+    #[test]
+    fn push_modal_defaults_and_flow() {
+        let mut app = demo::app();
+        app.update(Action::OpenPushModal);
+        let m = app.push_modal.clone().unwrap();
+        let names: Vec<_> = m
+            .rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.checked))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("keybar", true),
+                ("hanzi-deckbuilder", true),
+                ("trikey", false),
+                ("korean-pronunciation", false),
+            ]
+        );
+        app.update(Action::ModalToggle); // keybar 해제
+        assert_eq!(app.push_modal.as_ref().unwrap().checked_count(), 1);
+        app.update(Action::ModalSelectAll);
+        assert_eq!(app.push_modal.as_ref().unwrap().checked_count(), 4);
+        app.update(Action::ModalSelectAll);
+        assert_eq!(app.push_modal.as_ref().unwrap().checked_count(), 0);
+        app.update(Action::ModalSubmit); // 0개면 아무것도 안 함
+        assert!(app.jobs.is_empty());
+        app.update(Action::ModalToggle); // keybar 다시 선택
+        app.update(Action::ModalSubmit);
+        assert_eq!(app.jobs.len(), 1);
+        let path = app.push_modal.as_ref().unwrap().rows[0].path.clone();
+        app.update(Action::ModalToggle); // 시작 후엔 선택 변경 안 됨
+        assert_eq!(app.push_modal.as_ref().unwrap().checked_count(), 1);
+        app.update(Action::PushDone {
+            repo: path.clone(),
+            branch: "main".into(),
+            result: Err("rejected".into()),
+            info: Box::new(RepoInfo {
+                path,
+                error: Some("x".into()),
+                ..Default::default()
+            }),
+        });
+        let m = app.push_modal.as_ref().unwrap();
+        assert_eq!(m.rows[0].state, PushState::Failed("rejected".into()));
+        assert!(m.finished());
+        app.update(Action::ModalSubmit);
+        assert!(app.push_modal.is_none());
     }
 }

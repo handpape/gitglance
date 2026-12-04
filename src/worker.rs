@@ -30,6 +30,13 @@ pub type DiffFn = dyn Fn(&Path, &str, bool) -> Result<Vec<DiffLine>, String> + S
 /// (저장소, 파일, 지금 staged 인지) → stage 토글
 pub type ToggleFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
 
+/// 저장소 하나 fetch
+pub type FetchFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
+/// (저장소, 브랜치, upstream 있는지) → push
+pub type PushFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
+/// (저장소, 브랜치) → `git branch -d`
+pub type DeleteBranchFn = dyn Fn(&Path, &str) -> Result<(), String> + Send + Sync;
+
 /// 백그라운드 일에 필요한 함수 묶음. 실제 git 과 데모·테스트용 가짜를 갈아 끼울 수 있게.
 #[derive(Clone)]
 pub struct Scanner {
@@ -38,6 +45,30 @@ pub struct Scanner {
     pub load_detail: Arc<LoadDetailFn>,
     pub diff: Arc<DiffFn>,
     pub toggle: Arc<ToggleFn>,
+    pub fetch: Arc<FetchFn>,
+    pub push: Arc<PushFn>,
+    pub delete_branch: Arc<DeleteBranchFn>,
+    /// fetch all 동시 실행 수
+    pub fetch_concurrency: usize,
+}
+
+/// 쓰기 작업 뒤 행을 새로 읽는다: 상세 정보까지 되면 그걸로, 아니면 기본 수집.
+fn reread(scanner: &Scanner, path: &Path) -> Box<RepoInfo> {
+    Box::new((scanner.load_detail)(path).unwrap_or_else(|_| (scanner.collect)(path)))
+}
+
+/// `items` 를 최대 `n` 개 스레드로 나눠 처리
+fn pool<T: Sync>(items: &[T], n: usize, work: impl Fn(&T) + Sync) {
+    let next = AtomicUsize::new(0);
+    thread::scope(|s| {
+        for _ in 0..n.clamp(1, items.len().max(1)) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else { break };
+                work(item);
+            });
+        }
+    });
 }
 
 /// App 이 쌓은 일 하나를 스레드에서 실행하고 결과를 Action 으로 보낸다.
@@ -58,6 +89,50 @@ pub fn spawn_job(job: Job, scanner: Scanner, tx: Sender<Action>) -> thread::Join
                     file,
                     staged,
                     result,
+                });
+            }
+            Job::FetchAll(paths) => {
+                let started = Instant::now();
+                pool(&paths, scanner.fetch_concurrency, |path| {
+                    let result = (scanner.fetch)(path);
+                    let info = Box::new((scanner.collect)(path));
+                    let _ = tx.send(Action::FetchDone {
+                        path: path.clone(),
+                        result,
+                        info,
+                    });
+                });
+                let _ = tx.send(Action::FetchAllDone {
+                    millis: started.elapsed().as_millis() as u64,
+                });
+            }
+            Job::Push {
+                repo,
+                branch,
+                has_upstream,
+            } => {
+                let result = (scanner.push)(&repo, &branch, has_upstream);
+                let info = reread(&scanner, &repo);
+                let _ = tx.send(Action::PushDone {
+                    repo,
+                    branch,
+                    result,
+                    info,
+                });
+            }
+            Job::DeleteBranches { repo, names } => {
+                let results = names
+                    .into_iter()
+                    .map(|n| {
+                        let r = (scanner.delete_branch)(&repo, &n);
+                        (n, r)
+                    })
+                    .collect();
+                let info = reread(&scanner, &repo);
+                let _ = tx.send(Action::BranchesDeleted {
+                    repo,
+                    results,
+                    info,
                 });
             }
             Job::ToggleStage { repo, file, staged } => {
@@ -128,7 +203,54 @@ mod tests {
             }),
             diff: Arc::new(|_: &Path, _: &str, _: bool| Ok(Vec::new())),
             toggle: Arc::new(|_: &Path, _: &str, _: bool| Err("nope".into())),
+            fetch: Arc::new(|p: &Path| {
+                if p.ends_with("bad") {
+                    Err("could not read from remote".into())
+                } else {
+                    Ok(())
+                }
+            }),
+            push: Arc::new(|_: &Path, _: &str, _: bool| Ok(())),
+            delete_branch: Arc::new(|_: &Path, b: &str| {
+                if b == "keep" {
+                    Err("not fully merged".into())
+                } else {
+                    Ok(())
+                }
+            }),
+            fetch_concurrency: 2,
         }
+    }
+
+    #[test]
+    fn fetch_all_reports_each_then_done() {
+        let (tx, rx) = mpsc::channel();
+        let job = Job::FetchAll(vec!["/a".into(), "/bad".into(), "/c".into()]);
+        spawn_job(job, fake(Arc::new(Vec::new)), tx).join().unwrap();
+        let msgs: Vec<Action> = rx.try_iter().collect();
+        assert_eq!(msgs.len(), 4);
+        let failed = msgs
+            .iter()
+            .filter(|m| matches!(m, Action::FetchDone { result: Err(_), .. }))
+            .count();
+        assert_eq!(failed, 1);
+        assert!(matches!(msgs[3], Action::FetchAllDone { .. }));
+    }
+
+    #[test]
+    fn delete_branches_reports_per_branch() {
+        let (tx, rx) = mpsc::channel();
+        let job = Job::DeleteBranches {
+            repo: "/r".into(),
+            names: vec!["done".into(), "keep".into()],
+        };
+        spawn_job(job, fake(Arc::new(Vec::new)), tx).join().unwrap();
+        let msgs: Vec<Action> = rx.try_iter().collect();
+        let Action::BranchesDeleted { results, .. } = &msgs[0] else {
+            panic!("{msgs:?}")
+        };
+        assert!(results[0].1.is_ok());
+        assert_eq!(results[1].1.as_ref().unwrap_err(), "not fully merged");
     }
 
     #[test]

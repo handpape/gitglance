@@ -462,5 +462,9 @@ pub fn scanner() -> Scanner {
         }),
         diff: Arc::new(|_: &Path, file: &str, _: bool| Ok(file_diff(file))),
         toggle: Arc::new(|_: &Path, _: &str, _: bool| Err("demo mode is read-only".to_string())),
+        fetch: Arc::new(|_: &Path| Err("demo mode has no network".to_string())),
+        push: Arc::new(|_: &Path, _: &str, _: bool| Err("demo mode is read-only".to_string())),
+        delete_branch: Arc::new(|_: &Path, _: &str| Err("demo mode is read-only".to_string())),
+        fetch_concurrency: 4,
     }
 }

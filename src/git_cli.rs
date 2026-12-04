@@ -4,9 +4,6 @@
 //! 이 함수들은 오래 걸릴 수 있으므로 worker 스레드에서만 부른다 (UI 스레드 금지).
 //! 쓰기 작업(push, branch 삭제)은 UI 의 확인 팝업을 거친 뒤에만 호출해야 한다.
 
-// 아직 앱에 연결되지 않아 쓰이지 않는 항목이 있다. 4단계 연결 때 지운다.
-#![allow(dead_code)]
-
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -184,6 +181,8 @@ pub fn deletable_branches(info: &RepoInfo) -> Vec<String> {
 
 /// 여러 저장소를 최대 `concurrency` 개씩 동시에 fetch.
 /// 저장소 하나 끝날 때마다 `on_done(경로, 결과)` 호출 (호출 스레드는 아무거나). 모두 끝나면 반환.
+// 앱은 worker 의 풀로 fetch 를 돌린다 (데모·테스트에서 fetch 함수를 바꿔 끼우려고). 이 함수는 단독 사용·테스트용.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn fetch_many(
     repos: &[PathBuf],
     concurrency: usize,
@@ -193,6 +192,7 @@ pub fn fetch_many(
 }
 
 /// `fetch_many` 의 본체. 작업을 주입할 수 있게 분리 (동시 실행 수 테스트용).
+#[cfg_attr(not(test), allow(dead_code))]
 fn run_many<T>(
     repos: &[PathBuf],
     concurrency: usize,

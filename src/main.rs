@@ -105,6 +105,7 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner)> {
     let mut app = App::new();
     app.stale_days = config.stale_days;
     app.refresh_seconds = config.refresh_seconds;
+    app.auto_fetch_minutes = u32::try_from(config.fetch_interval_minutes).unwrap_or(u32::MAX);
     app.sort = match config.default_sort {
         SortKey::Activity => Sort::Activity,
         SortKey::Status => Sort::Status,
@@ -136,8 +137,25 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner)> {
         toggle: Arc::new(|repo: &Path, file: &str, staged: bool| {
             scan::detail::toggle_stage(repo, file, staged).map_err(|e| e.to_string())
         }),
+        fetch: Arc::new(|repo: &Path| git_result(git_cli::fetch(repo))),
+        push: Arc::new(|repo: &Path, branch: &str, has_upstream: bool| {
+            git_result(git_cli::push(repo, branch, has_upstream))
+        }),
+        delete_branch: Arc::new(|repo: &Path, name: &str| {
+            git_result(git_cli::delete_branch(repo, name))
+        }),
+        fetch_concurrency: config.fetch_concurrency.max(1),
     };
     Ok((app, scanner))
+}
+
+/// git 명령 결과 → 성공이면 Ok, 아니면 stderr 첫 줄
+fn git_result(r: anyhow::Result<git_cli::GitOutput>) -> Result<(), String> {
+    match r {
+        Ok(out) if out.success => Ok(()),
+        Ok(out) => Err(out.error_line()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// 한 저장소에서 패닉이 나도 그 행만 error

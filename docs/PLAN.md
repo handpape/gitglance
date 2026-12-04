@@ -34,19 +34,19 @@
 
 ## 3단계 — 상세 화면
 - [x] `⏎`로 화면 2, `esc`로 복귀
-- [ ] 선택 저장소에 대해 staged/unstaged 파일 + 줄 수, 브랜치(병합 여부), 미push 커밋, activity_14d 계산 (worker에서)
+- [x] 선택 저장소에 대해 staged/unstaged 파일 + 줄 수, 브랜치(병합 여부), 미push 커밋, activity_14d 계산 (worker에서)
 - [x] diff 표시 + 스크롤, `⇥` 패널 포커스
 - [x] `space` stage/unstage
 - [x] 스냅샷 테스트 (데모 keybar)
 
 ## 4단계 — 네트워크·쓰기 작업
 - [x] `git_cli.rs`: fetch/push subprocess, 타임아웃(60초), stderr 수집, 환경변수 `GIT_TERMINAL_PROMPT=0` (인증 프롬프트로 멈추지 않게)
-- [ ] `f` fetch all (동시성 제한), Log 기록, 끝나면 재스캔
-- [ ] 상세 화면 `p` push (확인 팝업)
-- [ ] `P` 일괄 push 팝업 (화면 3), 진행 표시
-- [ ] `d` 병합된 브랜치 삭제 (확인 팝업)
-- [ ] 자동 fetch (`fetch_interval_minutes`)
-- [ ] 테스트: 로컬 bare 원격을 대상으로 push/fetch
+- [x] `f` fetch all (동시성 제한), Log 기록, 끝나면 재스캔
+- [x] 상세 화면 `p` push (확인 팝업)
+- [x] `P` 일괄 push 팝업 (화면 3), 진행 표시
+- [x] `d` 병합된 브랜치 삭제 (확인 팝업)
+- [x] 자동 fetch (`fetch_interval_minutes`)
+- [x] 테스트: 로컬 bare 원격을 대상으로 push/fetch
 
 ## 5단계 — 외부 도구 연동·마무리
 - [ ] `o` 에디터, `t` 셸, `g` lazygit (TUI 잠시 내렸다 복귀), `y` 경로 복사
@@ -101,3 +101,9 @@
 - 2026-12-04: (4단계 git_cli) git 을 `setsid` 로 새 세션에서 실행 — 제어 터미널이 없어 ssh 가 /dev/tty 로 암호를 묻지 못하고 바로 실패 (TUI 화면을 덮거나 60초 멈추지 않게). 타임아웃 때는 프로세스 그룹 전체(ssh, alias 셸)를 SIGKILL. 이를 위해 `libc` 추가 (이미 간접 의존성).
 - 2026-12-04: (4단계 git_cli) 타임아웃 뒤 출력 읽기 스레드는 최대 0.5초만 기다리고 놓아 줌 (파이프를 쥔 손자 프로세스 때문에 멈추지 않게). `delete_branch` 는 `git branch -d -- <name>`.
 - 2026-12-04: (4단계 git_cli) `fetch_many` 는 `run_many(work, on_done)` 위의 얇은 래퍼 — 동시 실행 수 테스트에서 가짜 작업을 끼우려고. `concurrency` 0 은 1 로 취급.
+- 2026-12-04: (3단계) 완료 확인: 임시 저장소에서 `+2 -1` 줄 수·실제 diff 표시, 확인 팝업으로 stage 후 `git status` 가 `M ` 로 바뀜.
+- 2026-12-04: (4단계) fetch all 은 worker 의 스레드 풀(`fetch_concurrency`)로 돌리고 저장소마다 끝나는 즉시 그 행만 다시 읽음 (전체 재스캔 대신). 새 커밋 수는 fetch 전후 `behind` 차이로 Log 에 남김. `git_cli::fetch_many` 는 단독 사용·테스트용으로 남김.
+- 2026-12-04: (4단계) 자동 fetch 는 시작 직후가 아니라 `fetch_interval_minutes` 가 지난 뒤 첫 실행. 헤더 `auto-fetch Nm` 은 이제 설정값대로 표시.
+- 2026-12-04: (4단계) `p`·`d` 는 상세 화면 확인 팝업(UNPUSHED 테두리)을 재사용. push 할 것이 없거나 원격·브랜치가 없으면 팝업 없이 Log 에 이유만 남김.
+- 2026-12-04: (4단계) 일괄 push 팝업 행 순서: 기본 선택(upstream 있음) 먼저, 그 안에서 최근 활동 순 — DESIGN 5장 예시와 같은 순서. 진행 중 `esc` 로 닫아도 push 는 계속되고 결과는 Log 에.
+- 2026-12-04: (4단계) 완료 확인: 로컬 bare 원격으로 fetch(동료 커밋 → `1 new commit on origin/main`), 앞선 원격에 push 거부(non-fast-forward)는 실패로 표시, rebase 뒤 `p` push 성공, `d` 로 병합된 브랜치 삭제, `P` 로 새 브랜치 `-u` push 까지 실제로 확인.
