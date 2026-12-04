@@ -27,12 +27,24 @@ git tag -a "$TAG" -m "gitglance $VERSION"
 git push origin master "$TAG"
 
 echo "== 실행 파일 빌드 기다리기 (GitHub Actions: release)"
+find_run() {
+  gh run list --repo handpape/gitglance --workflow release.yml --limit 10 \
+    --json databaseId,headBranch,event,displayTitle \
+    -q "[.[] | select(.headBranch == \"$TAG\" or .event == \"workflow_dispatch\")][0].databaseId" 2>/dev/null || true
+}
 RUN_ID=""
-for _ in $(seq 1 30); do
+for _ in $(seq 1 12); do
   RUN_ID="$(gh run list --repo handpape/gitglance --workflow release.yml --branch "$TAG" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
   [[ -n "$RUN_ID" ]] && break
   sleep 5
 done
+if [[ -z "$RUN_ID" ]]; then
+  # 태그 push 가 workflow 를 깨우지 못하는 경우가 있다 → 수동 실행
+  echo "태그 push 로 시작된 빌드가 없어 수동으로 시작"
+  gh workflow run release.yml --repo handpape/gitglance --ref master -f tag="$TAG"
+  sleep 10
+  RUN_ID="$(find_run)"
+fi
 [[ -n "$RUN_ID" ]] || { echo "release workflow 실행을 찾지 못함"; exit 1; }
 gh run watch "$RUN_ID" --repo handpape/gitglance --exit-status
 
