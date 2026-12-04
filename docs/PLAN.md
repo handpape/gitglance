@@ -57,8 +57,8 @@
 
 ## 6단계 — 선택
 - [ ] 파일 감시(`notify`)로 변경 즉시 반영, 주기 재스캔 대체
-- [ ] `c` 커밋 메시지 입력 팝업
-- [ ] Branches / Commits / Stash 탭 완성
+- [x] `c` 커밋 메시지 입력 팝업
+- [x] Branches / Commits / Stash 탭 완성
 - [ ] Homebrew tap 배포
 
 ## 결정 기록
@@ -114,3 +114,7 @@
 - 2026-12-04: (6단계 데이터) `scan/detail.rs` 에 `commit`·`stash_list`·`stash_diff`·`recent_commits`·`StashEntry` 추가 (요청 시그니처 그대로). `file_diff` 의 줄 변환을 `diff_lines` 로 빼서 `stash_diff` 와 같이 씀. `repo.rs` 의 `commit_info`·`short_id` 를 `pub(super)` 로.
 - 2026-12-04: (6단계 데이터) `commit` 은 충돌이 없어도 병합·rebase 등 진행 중(`repo.state() != Clean`)이면 거부 — 부모 하나짜리 커밋으로 병합을 망치지 않게 (그런 경우는 git 으로). git2 커밋이라 hook(pre-commit 등)은 실행하지 않음.
 - 2026-12-04: (6단계 데이터) `stash_diff` 는 untracked 로 stash 한 파일(셋째 부모)은 넣지 않음. `recent_commits` 는 `TOPOLOGICAL | TIME` 정렬 (같은 초 커밋에서도 자식이 먼저), 커밋 없는 저장소는 빈 목록.
+- 2026-12-04: (6단계) `c` 커밋은 메시지 입력 팝업이 확인 단계 (따로 확인 팝업 없음). staged 가 없으면 팝업 대신 Log 안내. 대시보드 `z` 는 선택 저장소 상세의 Stash 탭을 바로 연다.
+- 2026-12-04: (6단계) stash 항목은 App 쪽 `StashItem` 으로 옮겨 담음 (UI 가 scan 내부 타입에 묶이지 않게). Commits 탭은 최근 50개, 안 올린 커밋은 `↑`.
+- 2026-12-04: (6단계) Homebrew tap 은 원격 저장소가 없어서 `packaging/homebrew/` 에 formula 템플릿·배포 순서만 준비 (공개는 사용자 확인 뒤). formula 의 `license "MIT"` 는 자리값.
+- 2026-12-04: (6단계) 완료 확인: 임시 저장소에서 팝업으로 커밋 생성, Commits 탭에 표시, Stash 탭에 stash 와 diff 표시.

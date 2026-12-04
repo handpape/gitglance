@@ -370,8 +370,6 @@ fn index_entry_from_tree(path: &str, id: git2::Oid, mode: i32) -> IndexEntry {
 // ---------------------------------------------------------------------------
 
 /// stash 하나. `index` 는 `stash@{index}` 의 번호 (0 = 가장 최근).
-// 6단계 연결 때 지운다
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StashEntry {
     pub index: usize,
@@ -384,8 +382,6 @@ pub struct StashEntry {
 /// 메시지는 앞뒤 공백을 떼고 비면 Err. staged 변경이 없거나, 충돌이 남았거나, 병합·rebase 등
 /// 진행 중이면 Err. author/committer 는 저장소 설정(`user.name`/`user.email`). 첫 커밋도 지원.
 /// hook 은 실행하지 않는다 (git2).
-// 6단계 연결 때 지운다
-#[allow(dead_code)]
 pub fn commit(repo_path: &Path, message: &str) -> Result<String> {
     let message = message.trim();
     if message.is_empty() {
@@ -437,8 +433,6 @@ pub fn commit(repo_path: &Path, message: &str) -> Result<String> {
 }
 
 /// stash 목록. 최근 것이 index 0 (`git stash list` 순서).
-// 6단계 연결 때 지운다
-#[allow(dead_code)]
 pub fn stash_list(repo_path: &Path) -> Result<Vec<StashEntry>> {
     let mut repo = open(repo_path)?;
     let mut ids = Vec::new();
@@ -460,8 +454,6 @@ pub fn stash_list(repo_path: &Path) -> Result<Vec<StashEntry>> {
 
 /// stash 하나의 diff: stash 커밋의 첫 부모(stash 할 때의 HEAD) ↔ stash 트리 (작업 트리 변경분).
 /// untracked 로 stash 한 파일(셋째 부모)은 넣지 않는다. 파일마다 경로 Meta 줄로 시작한다.
-// 6단계 연결 때 지운다
-#[allow(dead_code)]
 pub fn stash_diff(repo_path: &Path, index: usize) -> Result<Vec<DiffLine>> {
     let repo = open(repo_path)?;
     let oid = stash_oid(&repo, index).with_context(|| format!("no stash@{{{index}}}"))?;
@@ -481,8 +473,6 @@ fn stash_oid(repo: &Repository, index: usize) -> Option<git2::Oid> {
 
 /// HEAD 에서 시작하는 최근 커밋 `limit` 개 (최근 것부터, 첫 부모만 따라가지 않고 `git log` 처럼
 /// 시간순, 자식은 항상 부모보다 앞). files_changed 는 첫 부모 대비 (루트 커밋은 트리 전체). 커밋이 없으면 빈 목록.
-// 6단계 연결 때 지운다
-#[allow(dead_code)]
 pub fn recent_commits(repo_path: &Path, limit: usize) -> Result<Vec<CommitInfo>> {
     let repo = open(repo_path)?;
     let head = match repo.head() {
