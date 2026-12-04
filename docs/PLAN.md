@@ -40,7 +40,7 @@
 - [x] 스냅샷 테스트 (데모 keybar)
 
 ## 4단계 — 네트워크·쓰기 작업
-- [ ] `git_cli.rs`: fetch/push subprocess, 타임아웃(60초), stderr 수집, 환경변수 `GIT_TERMINAL_PROMPT=0` (인증 프롬프트로 멈추지 않게)
+- [x] `git_cli.rs`: fetch/push subprocess, 타임아웃(60초), stderr 수집, 환경변수 `GIT_TERMINAL_PROMPT=0` (인증 프롬프트로 멈추지 않게)
 - [ ] `f` fetch all (동시성 제한), Log 기록, 끝나면 재스캔
 - [ ] 상세 화면 `p` push (확인 팝업)
 - [ ] `P` 일괄 push 팝업 (화면 3), 진행 표시
@@ -96,3 +96,8 @@
 - 2026-12-04: (3단계 데이터) diff 의 파일 헤더(`diff --git`, `---/+++`)는 넣지 않음 (경로는 패널 제목에 있음). 끝 개행 없음은 Meta `\ No newline at end of file`. pathspec 은 glob 해석을 끈 정확한 경로. CR 은 줄 끝에서 뗌.
 - 2026-12-04: (3단계 데이터) `activity_14d` 는 `refs/heads/*` + (detached 면) HEAD 를 committer 시각순 revwalk, 14일 창 밖 커밋을 만나면 중단. 날짜는 `chrono::Local` 기준, 미래 시각 커밋은 버림. 커밋 시각이 뒤섞인(시계 틀린) 이력에선 창 안 커밋 일부를 놓칠 수 있음.
 - 2026-12-04: (3단계 데이터) unstage 는 `reset_default` 대신 HEAD 트리 항목으로 index 항목을 직접 되돌림 (stat 0, pathspec glob 문제 없음). HEAD 에 없거나 커밋이 없으면 `remove_path`. `detail.rs` 에 임시 `#![allow(dead_code)]` — worker/app 에 연결하면 지운다.
+- 2026-12-04: (4단계 git_cli) `GitOutput` 에 `code: Option<i32>` 필드 추가 — `error_line` 의 "git exited with <code>" 에 종료 코드가 필요해서 (요청 시그니처에서 유일한 변경).
+- 2026-12-04: (4단계 git_cli) `run_git` 은 `LC_ALL=C` 로 실행 — 사용자 로캘(중국어·한국어 등)이면 git 메시지가 번역돼 `fatal: `/`error: ` 접두어 제거가 안 되고 Log(영어 UI)에 섞여서.
+- 2026-12-04: (4단계 git_cli) git 을 `setsid` 로 새 세션에서 실행 — 제어 터미널이 없어 ssh 가 /dev/tty 로 암호를 묻지 못하고 바로 실패 (TUI 화면을 덮거나 60초 멈추지 않게). 타임아웃 때는 프로세스 그룹 전체(ssh, alias 셸)를 SIGKILL. 이를 위해 `libc` 추가 (이미 간접 의존성).
+- 2026-12-04: (4단계 git_cli) 타임아웃 뒤 출력 읽기 스레드는 최대 0.5초만 기다리고 놓아 줌 (파이프를 쥔 손자 프로세스 때문에 멈추지 않게). `delete_branch` 는 `git branch -d -- <name>`.
+- 2026-12-04: (4단계 git_cli) `fetch_many` 는 `run_many(work, on_done)` 위의 얇은 래퍼 — 동시 실행 수 테스트에서 가짜 작업을 끼우려고. `concurrency` 0 은 1 로 취급.
