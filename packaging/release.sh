@@ -39,6 +39,6 @@ sed -e "s|/v[0-9][0-9.]*\.tar\.gz|/$TAG.tar.gz|" \
 cp packaging/homebrew-tap/README.md "$TAP_DIR/README.md"
 git -C "$TAP_DIR" add Formula/gitglance.rb README.md
 git -C "$TAP_DIR" commit -m "gitglance $VERSION"
-git -C "$TAP_DIR" push
+git -C "$TAP_DIR" push -u origin HEAD
 
 echo "== 완료. 확인: brew update && brew upgrade gitglance (처음이면 brew tap handpape/tap && brew install gitglance)"
