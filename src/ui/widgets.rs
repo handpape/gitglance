@@ -150,6 +150,74 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
     h
 }
 
+/// 도움말 팝업: 화면별 키 전체
+pub fn help_popup(frame: &mut Frame, screen: crate::app::Screen) {
+    use crate::app::Screen;
+    const DASHBOARD: &[(&str, &str)] = &[
+        ("↑↓ / j k", "move"),
+        ("g g / G", "first / last"),
+        ("⏎", "open repository"),
+        ("1-4", "tabs: all, dirty, unpushed, stale"),
+        ("s", "sort: activity, status, name"),
+        ("/", "filter by name (esc clears)"),
+        ("r", "rescan (local)"),
+        ("f", "fetch all"),
+        ("P", "push unpushed"),
+        ("o", "open in editor"),
+        ("t", "shell in repository"),
+        ("g", "lazygit"),
+        ("y", "copy path"),
+        ("q", "quit"),
+    ];
+    const DETAIL: &[(&str, &str)] = &[
+        ("⇥ / ⇧⇥", "switch panel"),
+        ("↑↓ / j k", "move · scroll diff"),
+        ("PgUp PgDn", "scroll diff"),
+        ("1-4", "tabs"),
+        ("space", "stage / unstage"),
+        ("p", "push current branch"),
+        ("d", "delete merged branches"),
+        ("f / r", "fetch all / rescan"),
+        ("o / t / y", "editor / shell / copy path"),
+        ("g", "lazygit"),
+        ("esc", "back"),
+        ("q", "quit"),
+    ];
+    let keys = match screen {
+        Screen::Dashboard => DASHBOARD,
+        Screen::Detail => DETAIL,
+    };
+    dim_background(frame);
+    let height = keys.len() as u16 + 4;
+    let area = centered(frame.area(), 56, height);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme::ACCENT))
+        .title(Span::styled(
+            " Keys ",
+            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+        ))
+        .title_bottom(
+            Line::from(Span::styled(
+                " any key to close ",
+                Style::new().fg(theme::DIM),
+            ))
+            .right_aligned(),
+        )
+        .padding(Padding::new(2, 2, 1, 0));
+    let lines: Vec<Line> = keys
+        .iter()
+        .map(|(k, d)| {
+            Line::from(vec![
+                Span::styled(format!("{k:<12}"), Style::new().fg(theme::ACCENT)),
+                Span::styled(d.to_string(), Style::new().fg(theme::TEXT)),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
 /// 확인 팝업: 제목, 본문 줄, `esc Cancel  ⏎ <verb>` 버튼.
 pub fn confirm_popup(frame: &mut Frame, title: &str, body: &[String], verb: &str, danger: bool) {
     dim_background(frame);

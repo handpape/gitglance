@@ -45,18 +45,35 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Constraint::Length(1),
     ])
     .areas(frame.area());
-    let [left, _, details] = Layout::horizontal([
-        Constraint::Fill(7),
-        Constraint::Length(1),
-        Constraint::Fill(4),
-    ])
-    .areas(body);
-    let [repos, log] = Layout::vertical([Constraint::Fill(1), Constraint::Length(6)]).areas(left);
+    // 좁은 화면 (DESIGN 7장)
+    let area = frame.area();
+    let show_details = area.width >= 140;
+    let show_log = area.height >= 30;
+    let compact = area.width < 110;
+
+    let left = if show_details {
+        let [left, _, details] = Layout::horizontal([
+            Constraint::Fill(7),
+            Constraint::Length(1),
+            Constraint::Fill(4),
+        ])
+        .areas(body);
+        draw_details(frame, app, details);
+        left
+    } else {
+        body
+    };
+    let repos = if show_log {
+        let [repos, log] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(6)]).areas(left);
+        draw_log(frame, app, log);
+        repos
+    } else {
+        left
+    };
 
     draw_header(frame, app, header);
-    draw_table(frame, app, repos);
-    draw_log(frame, app, log);
-    draw_details(frame, app, details);
+    draw_table(frame, app, repos, compact);
     draw_keys(frame, app, keys);
 }
 
@@ -136,7 +153,8 @@ fn faint_dot() -> Span<'static> {
     Span::styled("·", Style::new().fg(theme::FAINT))
 }
 
-fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool) -> Row<'a> {
+fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool, compact: bool) -> Row<'a> {
+    let branch_w = if compact { 14 } else { 18 };
     let name_style = if selected {
         Style::new().fg(theme::TEXT).bold()
     } else {
@@ -146,12 +164,15 @@ fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool) -> Row<'a> {
 
     let branch = if r.has_remote {
         Line::from(Span::styled(
-            truncate(&r.branch, 18),
+            truncate(&r.branch, branch_w),
             Style::new().fg(theme::BRANCH),
         ))
     } else {
         Line::from(vec![
-            Span::styled(truncate(&r.branch, 18 - 8), Style::new().fg(theme::BRANCH)),
+            Span::styled(
+                truncate(&r.branch, branch_w - 8),
+                Style::new().fg(theme::BRANCH),
+            ),
             Span::styled(" (local)", Style::new().fg(theme::DIM)),
         ])
     };
@@ -199,7 +220,7 @@ fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool) -> Row<'a> {
     };
 
     let status = app.status_of(r);
-    Row::new(vec![
+    let mut cells = vec![
         Cell::from(Span::styled(marker, Style::new().fg(theme::ACCENT))),
         Cell::from(Span::styled(truncate(&r.name, 24), name_style)),
         Cell::from(branch),
@@ -211,10 +232,14 @@ fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool) -> Row<'a> {
             status.label(),
             Style::new().fg(theme::status_color(status)),
         )),
-    ])
+    ];
+    if compact {
+        cells.remove(5); // STASH
+    }
+    Row::new(cells)
 }
 
-fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_table(frame: &mut Frame, app: &App, area: Rect, compact: bool) {
     let block = panel("Repositories", true).title_top(
         Line::from(Span::styled(
             format!(" sort: {} ▾ ", app.sort.label()),
@@ -227,41 +252,41 @@ fn draw_table(frame: &mut Frame, app: &App, area: Rect) {
 
     let visible = app.visible();
     let selected = app.selected_row();
-    let header = Row::new(
-        [
-            "",
-            "REPO",
-            "BRANCH",
-            "CHANGES",
-            "↑ / ↓",
-            "STASH",
-            "LAST",
-            "STATUS",
-        ]
-        .map(Cell::from),
-    )
-    .style(Style::new().fg(theme::DIM))
-    .bottom_margin(1);
+    let mut titles = vec![
+        "",
+        "REPO",
+        "BRANCH",
+        "CHANGES",
+        "↑ / ↓",
+        "STASH",
+        "LAST",
+        "STATUS",
+    ];
+    let mut widths = vec![
+        Constraint::Length(2),
+        Constraint::Length(24),
+        Constraint::Length(if compact { 14 } else { 18 }),
+        Constraint::Length(10),
+        Constraint::Length(11),
+        Constraint::Length(6),
+        Constraint::Length(7),
+        Constraint::Fill(1),
+    ];
+    if compact {
+        titles.remove(5);
+        widths.remove(5);
+    }
+    let header = Row::new(titles.into_iter().map(Cell::from))
+        .style(Style::new().fg(theme::DIM))
+        .bottom_margin(1);
     let rows: Vec<Row> = visible
         .iter()
         .enumerate()
-        .map(|(row, &i)| table_row(app, &app.repos[i], Some(row) == selected))
+        .map(|(row, &i)| table_row(app, &app.repos[i], Some(row) == selected, compact))
         .collect();
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(2),
-            Constraint::Length(24),
-            Constraint::Length(18),
-            Constraint::Length(10),
-            Constraint::Length(11),
-            Constraint::Length(6),
-            Constraint::Length(7),
-            Constraint::Fill(1),
-        ],
-    )
-    .header(header)
-    .row_highlight_style(Style::new().bg(theme::SURFACE_SEL));
+    let table = Table::new(rows, widths)
+        .header(header)
+        .row_highlight_style(Style::new().bg(theme::SURFACE_SEL));
     let mut state = TableState::default().with_selected(selected);
     frame.render_stateful_widget(table, inner, &mut state);
 

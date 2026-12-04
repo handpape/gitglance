@@ -6,20 +6,73 @@ pub mod push_modal;
 pub mod theme;
 pub mod widgets;
 
-use ratatui::Frame;
+use ratatui::{
+    layout::{Constraint, Flex, Layout},
+    style::{Color, Modifier, Style},
+    text::Line,
+    Frame,
+};
 
 use crate::app::{App, Screen};
 
+/// 이보다 작으면 안내만 (DESIGN 7장)
+pub const MIN_WIDTH: u16 = 80;
+pub const MIN_HEIGHT: u16 = 20;
+
 pub fn draw(frame: &mut Frame, app: &App) {
-    match app.screen {
-        Screen::Dashboard => dashboard::draw(frame, app),
-        Screen::Detail => detail::draw(frame, app),
+    let area = frame.area();
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        let [mid] = Layout::vertical([Constraint::Length(1)])
+            .flex(Flex::Center)
+            .areas(area);
+        frame.render_widget(
+            Line::styled(
+                format!("Terminal too small (need {MIN_WIDTH}×{MIN_HEIGHT})"),
+                Style::new().fg(theme::DIM),
+            )
+            .centered(),
+            mid,
+        );
+    } else {
+        match app.screen {
+            Screen::Dashboard => dashboard::draw(frame, app),
+            Screen::Detail => detail::draw(frame, app),
+        }
+        if let Some(m) = &app.push_modal {
+            push_modal::draw(frame, m, app.spinner);
+        }
+        if let Some(c) = &app.confirm {
+            widgets::confirm_popup(frame, &c.title, &c.lines, &c.verb, c.danger);
+        }
+        if app.help {
+            widgets::help_popup(frame, app.screen);
+        }
     }
-    if let Some(m) = &app.push_modal {
-        push_modal::draw(frame, m, app.spinner);
+    if app.no_color {
+        strip_colors(frame);
     }
-    if let Some(c) = &app.confirm {
-        widgets::confirm_popup(frame, &c.title, &c.lines, &c.verb, c.danger);
+}
+
+/// `NO_COLOR`: 색을 모두 지운다. 배경으로 강조하던 칸(선택 행·배지·버튼)은 반전으로 남긴다.
+fn strip_colors(frame: &mut Frame) {
+    let area = frame.area();
+    let buf = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            if [
+                theme::SURFACE_SEL,
+                theme::ACCENT,
+                theme::DIM,
+                theme::UNPUSHED,
+            ]
+            .contains(&cell.bg)
+            {
+                cell.modifier.insert(Modifier::REVERSED);
+            }
+            cell.fg = Color::Reset;
+            cell.bg = Color::Reset;
+        }
     }
 }
 
@@ -285,5 +338,60 @@ mod tests {
         assert!(t.contains("✓ pushed"));
         assert!(t.contains("✗ rejected"));
         assert!(t.contains("Close"));
+    }
+
+    fn render_at(app: &App, w: u16, h: u16) -> Terminal<TestBackend> {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| draw(f, app)).unwrap();
+        t
+    }
+
+    #[test]
+    fn snapshot_dashboard_100x28() {
+        insta::assert_snapshot!(render_at(&demo::app(), 100, 28).backend());
+    }
+
+    #[test]
+    fn snapshot_dashboard_79x20_too_small() {
+        insta::assert_snapshot!(render_at(&demo::app(), 79, 20).backend());
+    }
+
+    #[test]
+    fn narrow_rules() {
+        let app = demo::app();
+        // 140 미만: Details 숨김
+        assert!(!text(&render_at(&app, 139, 40)).contains("Details"));
+        assert!(text(&render_at(&app, 140, 40)).contains("Details"));
+        // 110 미만: STASH 숨김
+        assert!(!text(&render_at(&app, 109, 40)).contains("STASH"));
+        assert!(text(&render_at(&app, 110, 40)).contains("STASH"));
+        // 높이 30 미만: Log 숨김
+        assert!(!text(&render_at(&app, 160, 29)).contains("Log"));
+        assert!(text(&render_at(&app, 160, 30)).contains("Log"));
+    }
+
+    #[test]
+    fn help_popup_lists_keys() {
+        let mut app = demo::app();
+        app.update(Action::ShowHelp);
+        let t = text(&render(&app));
+        assert!(t.contains("lazygit") && t.contains("copy path") && t.contains("rescan"));
+    }
+
+    #[test]
+    fn no_color_leaves_no_rgb() {
+        let mut app = demo::app();
+        app.no_color = true;
+        let t = render(&app);
+        let buf = t.backend().buffer();
+        assert!(buf
+            .content()
+            .iter()
+            .all(|c| c.fg == Color::Reset && c.bg == Color::Reset));
+        // 선택 행은 반전으로 보인다
+        let sel = buf.content().iter().find(|c| c.symbol() == "▶").unwrap();
+        assert!(sel.modifier.contains(ratatui::style::Modifier::REVERSED));
+        // 상태는 기호로 구분된다
+        assert!(text(&t).contains("✎ dirty") && text(&t).contains("◌ idle"));
     }
 }

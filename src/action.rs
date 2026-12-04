@@ -23,6 +23,8 @@ pub enum KeyContext {
     Confirm,
     /// 일괄 push 팝업
     PushModal,
+    /// 도움말 팝업 (아무 키나 닫기)
+    Help,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +131,27 @@ pub enum Action {
         results: Vec<(String, Result<(), String>)>,
         info: Box<RepoInfo>,
     },
+
+    // ── 5단계: 외부 도구·도움말 ──
+    /// `o` 에디터로 열기
+    OpenEditor,
+    /// `t` 셸
+    OpenShell,
+    /// `g` lazygit (대시보드에선 `g` 뒤 잠시 기다려서 `g g` 와 구분)
+    OpenLazygit,
+    /// `y` 경로 복사
+    CopyPath,
+    /// `g` 를 한 번 누르고 시간이 지남 → lazygit
+    GTimeout,
+    ShowHelp,
+    CloseHelp,
+    /// main 이 `App.external` 을 꺼내 갔음
+    ExternalTaken,
+    /// 외부 명령 결과 (Log 용)
+    ExternalDone {
+        repo: String,
+        result: Result<String, String>,
+    },
 }
 
 impl Action {
@@ -146,6 +169,7 @@ impl Action {
                 KeyCode::Esc | KeyCode::Char('n') => Some(Action::ConfirmNo),
                 _ => None,
             },
+            KeyContext::Help => Some(Action::CloseHelp),
             KeyContext::PushModal => match key.code {
                 KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
                 KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
@@ -169,7 +193,7 @@ impl Action {
                 KeyCode::Esc => Some(Action::Back),
                 KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
                 KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
-                KeyCode::Char('g') => Some(Action::PressG),
+                KeyCode::Char('g') => Some(Action::OpenLazygit),
                 KeyCode::Char('G') => Some(Action::MoveBottom),
                 KeyCode::Tab => Some(Action::NextPanel),
                 KeyCode::BackTab => Some(Action::PrevPanel),
@@ -184,6 +208,10 @@ impl Action {
                 KeyCode::Char('f') => Some(Action::FetchAll),
                 KeyCode::Char('p') => Some(Action::AskPush),
                 KeyCode::Char('d') => Some(Action::AskDeleteMerged),
+                KeyCode::Char('o') => Some(Action::OpenEditor),
+                KeyCode::Char('t') => Some(Action::OpenShell),
+                KeyCode::Char('y') => Some(Action::CopyPath),
+                KeyCode::Char('?') => Some(Action::ShowHelp),
                 _ => None,
             },
             KeyContext::Dashboard => match key.code {
@@ -203,6 +231,10 @@ impl Action {
                 KeyCode::Enter => Some(Action::OpenDetail),
                 KeyCode::Char('f') => Some(Action::FetchAll),
                 KeyCode::Char('P') => Some(Action::OpenPushModal),
+                KeyCode::Char('o') => Some(Action::OpenEditor),
+                KeyCode::Char('t') => Some(Action::OpenShell),
+                KeyCode::Char('y') => Some(Action::CopyPath),
+                KeyCode::Char('?') => Some(Action::ShowHelp),
                 _ => None,
             },
         }

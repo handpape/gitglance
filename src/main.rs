@@ -10,7 +10,9 @@ mod ui;
 mod worker;
 
 use std::{
+    io::Write,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
@@ -18,16 +20,23 @@ use std::{
 use anyhow::Result;
 use clap::Parser;
 use ratatui::{
-    crossterm::event::{self, Event},
+    crossterm::{
+        event::{self, Event},
+        execute,
+        terminal::{enable_raw_mode, EnterAlternateScreen},
+    },
     DefaultTerminal,
 };
 
 use crate::{
     action::Action,
-    app::{App, Sort},
+    app::{App, External, ExternalKind, Sort},
     config::{Config, SortKey},
     worker::{spawn_job, spawn_scan, Scanner},
 };
+
+/// `g` 를 한 번 누른 뒤 `g g` 를 기다리는 시간. 지나면 lazygit.
+const G_WAIT: Duration = Duration::from_millis(600);
 
 /// Tick 간격 (현재 시각·주기 재스캔 판정)
 const TICK: Duration = Duration::from_millis(500);
@@ -58,17 +67,19 @@ fn main() -> Result<()> {
         // 에러면 anyhow 가 메시지를 찍고 종료 코드 1.
         return run_json(&cli);
     }
-    let (app, scanner, live) = if cli.demo {
-        (demo::app(), demo::scanner(), false)
+    let (mut app, scanner, live, editor) = if cli.demo {
+        (demo::app(), demo::scanner(), false, String::new())
     } else {
         // 설정·루트 오류는 TUI 를 띄우기 전에 종료 코드 1 로.
-        let (app, scanner) = live_setup(&cli)?;
-        (app, scanner, true)
+        let (app, scanner, editor) = live_setup(&cli)?;
+        (app, scanner, true, editor)
     };
+    // https://no-color.org — 값이 비어 있지 않으면 색을 끈다
+    app.no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
 
     // ratatui::init 은 raw mode + alternate screen 을 켜고, 패닉 시 터미널을 복구하는 훅을 설치한다.
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, app, scanner, live);
+    let result = run(&mut terminal, app, scanner, live, &editor);
     // 에러로 빠져나와도 반드시 복구.
     ratatui::restore();
     result
@@ -100,7 +111,7 @@ fn load_scan_settings(cli: &Cli) -> Result<(Config, Vec<PathBuf>, scan::Discover
 }
 
 /// 실제 저장소용 App 과 스캐너. 첫 스캔은 요청만 해 두고 루프에서 띄운다 (화면이 먼저 뜨게).
-fn live_setup(cli: &Cli) -> Result<(App, Scanner)> {
+fn live_setup(cli: &Cli) -> Result<(App, Scanner, String)> {
     let (config, roots, opts) = load_scan_settings(cli)?;
     let mut app = App::new();
     app.stale_days = config.stale_days;
@@ -146,7 +157,7 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner)> {
         }),
         fetch_concurrency: config.fetch_concurrency.max(1),
     };
-    Ok((app, scanner))
+    Ok((app, scanner, config.editor.clone()))
 }
 
 /// git 명령 결과 → 성공이면 Ok, 아니면 stderr 첫 줄
@@ -173,13 +184,46 @@ fn tick() -> Action {
 }
 
 /// 데모(`live` 아님)는 시각을 고정해서 시안과 같은 화면을 유지한다.
-fn run(terminal: &mut DefaultTerminal, mut app: App, scanner: Scanner, live: bool) -> Result<()> {
+fn run(
+    terminal: &mut DefaultTerminal,
+    mut app: App,
+    scanner: Scanner,
+    live: bool,
+    editor: &str,
+) -> Result<()> {
     // 디버그 빌드 전용: 패닉 시 터미널 복구 확인용.
     let debug_panic = cfg!(debug_assertions) && std::env::var_os("GITGLANCE_DEBUG_PANIC").is_some();
     let (tx, rx) = mpsc::channel();
     let mut last_tick: Option<Instant> = None;
+    let mut g_since: Option<Instant> = None;
 
     while !app.should_quit {
+        // `g` 한 번 → 잠시 뒤 lazygit (`g g` 면 맨 위로)
+        match (app.pending_g(), g_since) {
+            (true, None) => g_since = Some(Instant::now()),
+            (true, Some(t)) if t.elapsed() >= G_WAIT => {
+                app.update(Action::GTimeout);
+                g_since = None;
+            }
+            (false, _) => g_since = None,
+            _ => {}
+        }
+        if let Some(ext) = app.external.clone() {
+            app.update(Action::ExternalTaken);
+            let result = if live {
+                run_external(terminal, &ext, editor)
+            } else {
+                Err("demo mode: external tools are disabled".into())
+            };
+            app.update(Action::ExternalDone {
+                repo: ext.name.clone(),
+                result,
+            });
+            if live && ext.kind != ExternalKind::Copy && ext.kind != ExternalKind::Editor {
+                // 셸·lazygit 에서 바꿨을 수 있다
+                app.update(Action::Rescan);
+            }
+        }
         if live && last_tick.is_none_or(|t| t.elapsed() >= TICK) {
             app.update(tick());
             last_tick = Some(Instant::now());
@@ -211,4 +255,118 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, scanner: Scanner, live: boo
         }
     }
     Ok(())
+}
+
+/// TUI 를 잠시 내리고 `f` 를 실행한 뒤 다시 올린다 (셸·lazygit 처럼 터미널을 쓰는 프로그램용).
+fn suspended<T>(terminal: &mut DefaultTerminal, f: impl FnOnce() -> T) -> Result<T> {
+    ratatui::restore();
+    let out = f();
+    enable_raw_mode()?;
+    execute!(std::io::stdout(), EnterAlternateScreen)?;
+    terminal.clear()?;
+    Ok(out)
+}
+
+/// 에디터 명령 템플릿(`code {path}`)을 인자 목록으로. `{path}` 가 없으면 끝에 붙인다.
+/// 템플릿을 먼저 나누고 바꿔 넣으므로 공백 있는 경로도 한 인자로 남는다.
+fn editor_command(template: &str, path: &Path) -> Option<(String, Vec<String>)> {
+    let path = path.display().to_string();
+    let mut parts = template.split_whitespace().map(str::to_string);
+    let prog = parts.next()?;
+    let mut args: Vec<String> = parts.collect();
+    if args.iter().any(|a| a.contains("{path}")) {
+        for a in &mut args {
+            *a = a.replace("{path}", &path);
+        }
+    } else {
+        args.push(path);
+    }
+    Some((prog, args))
+}
+
+/// 외부 도구 실행. 성공 메시지 또는 에러 한 줄 (Log 용).
+fn run_external(
+    terminal: &mut DefaultTerminal,
+    ext: &External,
+    editor: &str,
+) -> Result<String, String> {
+    let path = &ext.path;
+    match ext.kind {
+        ExternalKind::Editor => {
+            let (prog, args) =
+                editor_command(editor, path).ok_or("editor command is empty in config")?;
+            Command::new(&prog)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map(|_| format!("opened in {prog}"))
+                .map_err(|e| format!("could not run {prog}: {e}"))
+        }
+        ExternalKind::Copy => {
+            let mut child = Command::new("pbcopy")
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("could not run pbcopy: {e}"))?;
+            if let Some(stdin) = child.stdin.as_mut() {
+                stdin
+                    .write_all(path.display().to_string().as_bytes())
+                    .map_err(|e| e.to_string())?;
+            }
+            child.wait().map_err(|e| e.to_string())?;
+            Ok("copied path to clipboard".into())
+        }
+        ExternalKind::Shell => {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+            let status = suspended(terminal, || {
+                println!("gitglance: {} — exit the shell to return", path.display());
+                Command::new(&shell).current_dir(path).status()
+            })
+            .map_err(|e| e.to_string())?;
+            status
+                .map(|_| "shell closed".to_string())
+                .map_err(|e| format!("could not run {shell}: {e}"))
+        }
+        ExternalKind::Lazygit => {
+            let installed = Command::new("lazygit")
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok();
+            if !installed {
+                return Err("lazygit not found — install with: brew install lazygit".into());
+            }
+            let status = suspended(terminal, || {
+                Command::new("lazygit").arg("-p").arg(path).status()
+            })
+            .map_err(|e| e.to_string())?;
+            status
+                .map(|_| "lazygit closed".to_string())
+                .map_err(|e| format!("could not run lazygit: {e}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_template_keeps_path_with_spaces_as_one_arg() {
+        let p = Path::new("/Users/me/my repo");
+        assert_eq!(
+            editor_command("code {path}", p),
+            Some(("code".into(), vec!["/Users/me/my repo".into()]))
+        );
+        assert_eq!(
+            editor_command("zed --new", p),
+            Some((
+                "zed".into(),
+                vec!["--new".into(), "/Users/me/my repo".into()]
+            ))
+        );
+        assert_eq!(editor_command("   ", p), None);
+    }
 }

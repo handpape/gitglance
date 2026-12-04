@@ -125,6 +125,22 @@ pub enum Job {
     },
 }
 
+/// TUI 밖에서 실행할 외부 도구
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalKind {
+    Editor,
+    Shell,
+    Lazygit,
+    Copy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct External {
+    pub kind: ExternalKind,
+    pub path: PathBuf,
+    pub name: String,
+}
+
 /// 일괄 push 팝업의 행 상태
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushState {
@@ -306,6 +322,12 @@ pub struct App {
     pub push_modal: Option<PushModal>,
     /// 스피너 프레임 (Tick 마다 하나씩)
     pub spinner: usize,
+    /// `?` 도움말 팝업
+    pub help: bool,
+    /// main 이 실행할 외부 도구 요청
+    pub external: Option<External>,
+    /// `NO_COLOR` — 색을 끄고 기호만
+    pub no_color: bool,
 }
 
 impl Default for App {
@@ -344,6 +366,9 @@ impl Default for App {
             last_fetch: None,
             push_modal: None,
             spinner: 0,
+            help: false,
+            external: None,
+            no_color: false,
         }
     }
 }
@@ -459,7 +484,9 @@ impl App {
 
     /// 키 해석 문맥
     pub fn key_context(&self) -> KeyContext {
-        if self.confirm.is_some() {
+        if self.help {
+            KeyContext::Help
+        } else if self.confirm.is_some() {
             KeyContext::Confirm
         } else if self.push_modal.is_some() {
             KeyContext::PushModal
@@ -469,6 +496,26 @@ impl App {
             KeyContext::Detail
         } else {
             KeyContext::Dashboard
+        }
+    }
+
+    /// `g` 를 한 번 누르고 다음 키를 기다리는 중 (main 이 시간 초과를 잰다)
+    pub fn pending_g(&self) -> bool {
+        self.pending_g
+    }
+
+    /// 외부 도구 대상: 상세 화면이면 그 저장소, 아니면 선택된 저장소
+    fn request_external(&mut self, kind: ExternalKind) {
+        let repo = match self.screen {
+            Screen::Detail => self.detail_repo(),
+            Screen::Dashboard => self.selected_repo(),
+        };
+        if let Some(r) = repo {
+            self.external = Some(External {
+                kind,
+                path: r.path.clone(),
+                name: r.name.clone(),
+            });
         }
     }
 
@@ -810,6 +857,23 @@ impl App {
                 self.log_now(&name, message, LogKind::Error);
             }
             Action::FetchAll => self.start_fetch_all(true),
+            Action::OpenEditor => self.request_external(ExternalKind::Editor),
+            Action::OpenShell => self.request_external(ExternalKind::Shell),
+            Action::OpenLazygit => self.request_external(ExternalKind::Lazygit),
+            Action::CopyPath => self.request_external(ExternalKind::Copy),
+            Action::GTimeout => {
+                // 아래 was_g 는 이미 꺼냈으므로 여기 도착했다면 g 한 번만 눌린 상태였다
+                if was_g {
+                    self.request_external(ExternalKind::Lazygit);
+                }
+            }
+            Action::ShowHelp => self.help = true,
+            Action::CloseHelp => self.help = false,
+            Action::ExternalTaken => self.external = None,
+            Action::ExternalDone { repo, result } => match result {
+                Ok(msg) => self.log_now(&repo, msg, LogKind::Success),
+                Err(e) => self.log_now(&repo, e, LogKind::Error),
+            },
             Action::OpenPushModal => self.open_push_modal(),
             Action::FetchDone { path, result, info } => {
                 if let Some((done, _)) = &mut self.fetching {
@@ -1598,5 +1662,41 @@ mod tests {
         assert!(m.finished());
         app.update(Action::ModalSubmit);
         assert!(app.push_modal.is_none());
+    }
+
+    #[test]
+    fn single_g_then_timeout_opens_lazygit_double_g_jumps() {
+        let mut app = demo::app();
+        app.update(Action::MoveDown);
+        app.update(Action::PressG);
+        assert!(app.pending_g());
+        app.update(Action::PressG);
+        assert_eq!(app.selected_row(), Some(0));
+        assert!(app.external.is_none(), "g g must not open lazygit");
+
+        app.update(Action::PressG);
+        app.update(Action::GTimeout);
+        let ext = app.external.clone().expect("lazygit request");
+        assert_eq!(ext.kind, ExternalKind::Lazygit);
+        assert_eq!(ext.name, "keybar");
+        app.update(Action::ExternalTaken);
+        assert!(app.external.is_none());
+
+        // g 없이 온 시간 초과는 무시
+        app.update(Action::GTimeout);
+        assert!(app.external.is_none());
+    }
+
+    #[test]
+    fn external_targets_detail_repo_and_help_toggles() {
+        let mut app = demo::app();
+        app.update(Action::MoveDown); // trikey
+        app.update(Action::OpenDetail);
+        app.update(Action::CopyPath);
+        assert_eq!(app.external.as_ref().unwrap().name, "trikey");
+        app.update(Action::ShowHelp);
+        assert_eq!(app.key_context(), KeyContext::Help);
+        app.update(Action::CloseHelp);
+        assert_eq!(app.key_context(), KeyContext::Detail);
     }
 }
