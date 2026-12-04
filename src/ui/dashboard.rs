@@ -24,11 +24,12 @@ use crate::{
     },
 };
 
-const KEYS: [(&str, &str); 10] = [
+const KEYS: [(&str, &str); 11] = [
     ("↑↓", "move"),
     ("⏎", "open"),
     ("f", "fetch all"),
     ("P", "push unpushed"),
+    ("F", "pull behind"),
     ("o", "open in editor"),
     ("/", "filter"),
     ("1-4", "tabs"),

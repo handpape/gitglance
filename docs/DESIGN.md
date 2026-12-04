@@ -116,8 +116,8 @@ Stash
 `HH:MM:SS`(`FAINT`) + 2칸 + 저장소 이름 + 메시지. 성공 `CLEAN`, 경고 `UNPUSHED`, 원격 새 커밋 `BEHIND`, 에러 `DELETE`.
 
 ### 키 (대시보드)
-`↑↓/jk` move · `⏎` open · `f` fetch all · `P` push unpushed · `o` open in editor · `/` filter · `1-4` tabs · `s` sort · `?` help · `q` quit
-(힌트 바에 안 보여도 동작: `r` rescan, `F` pull behind, `t` shell, `g` lazygit, `y` copy path, `g g`/`G` 처음/끝)
+`↑↓/jk` move · `⏎` open · `f` fetch all · `P` push unpushed · `F` pull behind · `o` open in editor · `/` filter · `1-4` tabs · `s` sort · `?` help · `q` quit
+(힌트 바에 안 보여도 동작: `r` rescan, `t` shell, `g` lazygit, `y` copy path, `g g`/`G` 처음/끝)
 
 ### `/` 이름 필터
 키 힌트 줄이 입력 줄로 바뀐다: `/ chin▏` — 입력할 때마다 REPO 이름 부분일치로 걸러짐(대소문자 무시). `⏎` 확정, `esc` 취소. 확정된 필터는 헤더에 `filter: chin ×`로 표시.
@@ -146,8 +146,8 @@ Stash
 - 패널 포커스는 `⇥`로 순환: Unstaged → Staged → Branches → Diff.
 - Not pushed: `a3f9c21  feat: touch id unlock      3 files · 3h ago`, 마지막 줄 경고 `2 commits waiting 3h+ · press p to push to origin/main` (`UNPUSHED`, 3시간 이상일 때만).
 
-키: `⇥` switch panel · `space` stage/unstage · `c` commit · `p` push · `d` delete merged · `g` open lazygit · `esc` back
-(힌트 바에 안 보여도 동작: `x` discard — Unstaged 패널에서만)
+키: `⇥` switch panel · `space` stage/unstage · `x` discard · `c` commit · `p` push · `d` delete merged · `g` open lazygit · `esc` back
+(`x` 는 Unstaged 패널에서만 동작)
 
 ### `x` 변경 버리기 확인 팝업
 기존 확인 팝업(위험 테두리 `UNPUSHED`) 재사용. 제목 ` Discard changes `, 버튼 `Discard`.

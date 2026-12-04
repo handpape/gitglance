@@ -41,4 +41,4 @@ expression: render(&app).backend()
 "│ 2 commits waiting 3h+ · press p to push to origin/main                                                                                                       │"
 "│                                                                                                                                                              │"
 "╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
-"  ⇥  switch panel   space  stage / unstage   c  commit   p  push   d  delete merged   g  open lazygit   esc  back                                               "
+"  ⇥  switch panel   space  stage / unstage   x  discard   c  commit   p  push   d  delete merged   g  open lazygit   esc  back                                  "

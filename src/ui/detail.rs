@@ -22,9 +22,10 @@ use crate::{
     },
 };
 
-const KEYS: [(&str, &str); 7] = [
+const KEYS: [(&str, &str); 8] = [
     ("⇥", "switch panel"),
     ("space", "stage / unstage"),
+    ("x", "discard"),
     ("c", "commit"),
     ("p", "push"),
     ("d", "delete merged"),
