@@ -78,3 +78,14 @@ cargo fmt
 - 사용자의 실제 저장소에 쓰기 작업(push, branch 삭제 등)을 하는 기능은 반드시 확인 팝업을 거친다. 테스트는 `tempfile` 임시 저장소에서만 한다.
 - 명세와 다르게 구현해야 할 이유가 생기면 임의로 바꾸지 말고 먼저 묻는다.
 - `--demo` 모드의 데이터는 `DESIGN.md`의 예시 데이터와 같게 유지한다 (시안과 화면을 비교하기 위해).
+
+<!-- teamtasks:begin -->
+## Team Tasks
+- 이 폴더의 Team Tasks 프로젝트는 `#gitglance` 이다.
+- task 를 만들 때(`/task`, `/task-plan`, create_task)는 제목에 `#gitglance` 을 붙인다.
+- task 목록을 볼 때는 list_tasks 의 project 에 `gitglance` 을 넣어 이 프로젝트 것만 본다 (query 에 `#gitglance` 을 넣으면 비슷한 이름의 다른 태그도 섞인다). 다른 프로젝트 task 는 사용자가 물을 때만 본다.
+- 현재 task(get_current_task)가 없는 상태에서 코드 작업을 시작하면, 이 프로젝트의 처리 중 task 중 요청과 맞는 것을 찾아 `/task-start` 로 시작할지 제안한다. 맞는 것이 없으면 `/task` 로 새로 만들지 제안한다. 질문·짧은 확인만 하는 대화에서는 제안하지 않는다. 사용자가 거절하면 그 세션에서는 다시 제안하지 않는다.
+- 작업 중 지금 범위 밖의 할 일(버그, 후속 작업)을 발견하면 바로 고치지 말고 task 로 만들지 제안한다.
+- 현재 task(get_current_task)가 있으면 커밋 메시지 끝에 `(task <짧은 ID>)` 를 붙인다.
+- 작업이 한 단계 끝나면 `/handoff` 로 진행 상황을 남길지 묻는다.
+<!-- teamtasks:end -->
