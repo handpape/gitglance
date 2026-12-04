@@ -12,6 +12,7 @@ git2 = "0.21.0"
 ratatui = "0.30.2"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+unicode-width = "0.2.3"
 
 [dev-dependencies]
 insta = "1.49.0"

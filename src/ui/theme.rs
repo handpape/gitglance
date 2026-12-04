@@ -1,9 +1,11 @@
 //! 색 상수 — DESIGN.md 1장 팔레트. 다른 파일에서 hex 를 하드코딩하지 않는다.
 
-// 0단계에서는 일부만 쓰인다. 화면이 채워지는 1단계 이후 이 allow 는 지운다.
+// ADD_BG·DEL_BG·TEXT_STRONG 등은 3단계(상세 화면)에서 쓰인다. 그때 이 allow 를 지운다.
 #![allow(dead_code)]
 
 use ratatui::style::Color;
+
+use crate::{app::LogKind, scan::status::Status};
 
 /// 패널 제목 뒤 배경, 반전 글자색
 pub const BG: Color = Color::Rgb(0x0E, 0x11, 0x16);
@@ -37,3 +39,26 @@ pub const DELETE: Color = Color::Rgb(0xF0, 0x71, 0x78);
 pub const ADD_BG: Color = Color::Rgb(0x14, 0x24, 0x1A);
 /// diff 삭제 줄 배경
 pub const DEL_BG: Color = Color::Rgb(0x2A, 0x15, 0x19);
+
+/// STATUS 칸 색
+pub fn status_color(status: Status) -> Color {
+    match status {
+        Status::Error | Status::Conflict => DELETE,
+        Status::Dirty => DIRTY,
+        Status::Unpushed => UNPUSHED,
+        Status::Behind => BEHIND,
+        Status::Idle => DIM,
+        Status::Clean => CLEAN,
+    }
+}
+
+/// Log 메시지 색
+pub fn log_color(kind: LogKind) -> Color {
+    match kind {
+        LogKind::Info => DIM,
+        LogKind::Success => CLEAN,
+        LogKind::Warning => UNPUSHED,
+        LogKind::Remote => BEHIND,
+        LogKind::Error => DELETE,
+    }
+}

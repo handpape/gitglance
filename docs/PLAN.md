@@ -12,12 +12,12 @@
 완료 조건: `cargo run` → 빈 화면, `q`로 종료 후 터미널 정상. 패닉을 일부러 내도 터미널 복구됨.
 
 ## 1단계 — 데모 데이터로 대시보드 화면
-- [ ] `RepoInfo`, `Status` 타입 정의 (SPEC 3·4장)
-- [ ] 상태 판정 함수 `status(&RepoInfo) -> Status`, `is_stale(...)` + 단위 테스트 (경계값 포함: 정확히 21일, upstream 없음 + 원격 없음 등)
-- [ ] `--demo` 데이터 (DESIGN 8장 14개)
-- [ ] 화면 1 전체: 헤더, 탭, 표, Details, Log, 키 힌트
-- [ ] `↑↓ j k`, `1-4` 탭, `s` 정렬, `/` 이름 필터
-- [ ] `TestBackend(160, 40)` 스냅샷 테스트: 기본 화면, Dirty 탭, 필터 입력 중
+- [x] `RepoInfo`, `Status` 타입 정의 (SPEC 3·4장)
+- [x] 상태 판정 함수 `status(&RepoInfo) -> Status`, `is_stale(...)` + 단위 테스트 (경계값 포함: 정확히 21일, upstream 없음 + 원격 없음 등)
+- [x] `--demo` 데이터 (DESIGN 8장 14개)
+- [x] 화면 1 전체: 헤더, 탭, 표, Details, Log, 키 힌트
+- [x] `↑↓ j k`, `1-4` 탭, `s` 정렬, `/` 이름 필터
+- [x] `TestBackend(160, 40)` 스냅샷 테스트: 기본 화면, Dirty 탭, 필터 입력 중
 
 완료 조건: `cargo run -- --demo`가 시안 1번과 같은 구성·색으로 보인다. 스냅샷 승인됨.
 
@@ -68,3 +68,8 @@
 - 2026-12-04: 패닉 복구 확인용으로 디버그 빌드에서만 `GITGLANCE_DEBUG_PANIC=1` 이면 첫 화면 뒤 일부러 패닉. 릴리스 빌드에선 무시됨.
 - 2026-12-04: `ui/theme.rs` 에 임시 `#![allow(dead_code)]` — 1단계에서 팔레트를 다 쓰면 지운다.
 - 2026-12-04: SPEC/DESIGN/PLAN.md 를 루트에서 CLAUDE.md 가 가리키는 `docs/` 로 옮김.
+- 2026-12-04: 데모 데이터는 시안(Main.dc.html)의 파일 목록·커밋·14일 활동·Log 4줄까지 그대로 옮김 (`src/demo.rs`, 구조표에 없던 파일 추가). 시안 데이터로 계산하면 Dirty 탭은 4가 아니라 5 (desktop-cat 포함) — DESIGN 헤더 예시 숫자 대신 계산값을 씀.
+- 2026-12-04: `status(&RepoInfo, stale: bool)` — Idle 판정에 stale 이 필요해서 인자로 받음. detached HEAD 는 upstream 없음을 unpushed 로 보지 않으려고 `RepoInfo.detached` 필드 추가.
+- 2026-12-04: LAST 칸 경과 시간은 60일 미만이면 일(`58d`, 시안 기준), 그 뒤 주(`9w`), 1년 이상 `y`.
+- 2026-12-04: `cargo-insta` 가 설치돼 있지 않아 스냅샷은 `INSTA_UPDATE=always cargo test` 로 쓰고 파일을 직접 검토해 승인. 스냅샷은 글자만 비교하므로 핵심 색은 `ui::tests::key_colors` 에서 따로 검사.
+- 2026-12-04: 표 스크롤 offset 은 매 프레임 TableState 로 다시 계산 (App 은 선택 저장소 경로만 기억). 표시 폭 계산용으로 `unicode-width` 추가.

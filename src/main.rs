@@ -3,6 +3,7 @@
 mod action;
 mod app;
 mod config;
+mod demo;
 mod git_cli;
 mod scan;
 mod ui;
@@ -40,18 +41,19 @@ struct Cli {
 }
 
 fn main() -> Result<()> {
-    let _cli = Cli::parse();
+    let cli = Cli::parse();
+    // 실제 스캔은 2단계에서 연결한다. 지금은 --demo 가 아니면 빈 표.
+    let app = if cli.demo { demo::app() } else { App::new() };
 
     // ratatui::init 은 raw mode + alternate screen 을 켜고, 패닉 시 터미널을 복구하는 훅을 설치한다.
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal);
+    let result = run(&mut terminal, app);
     // 에러로 빠져나와도 반드시 복구.
     ratatui::restore();
     result
 }
 
-fn run(terminal: &mut DefaultTerminal) -> Result<()> {
-    let mut app = App::new();
+fn run(terminal: &mut DefaultTerminal, mut app: App) -> Result<()> {
     // 디버그 빌드 전용: 패닉 시 터미널 복구 확인용.
     let debug_panic = cfg!(debug_assertions) && std::env::var_os("GITGLANCE_DEBUG_PANIC").is_some();
 
@@ -62,7 +64,7 @@ fn run(terminal: &mut DefaultTerminal) -> Result<()> {
         }
         if event::poll(Duration::from_millis(250))? {
             if let Event::Key(key) = event::read()? {
-                if let Some(action) = Action::from_key(key) {
+                if let Some(action) = Action::from_key(key, app.filter_input.is_some()) {
                     app.update(action);
                 }
             }

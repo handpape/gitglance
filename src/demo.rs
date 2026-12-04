@@ -1,0 +1,373 @@
+//! `--demo` 데이터 — DESIGN.md 8장 + 시안(Main.dc.html)과 같게 유지한다.
+
+use std::path::PathBuf;
+
+use crate::{
+    app::{App, LogEntry, LogKind},
+    scan::repo::{BranchInfo, CommitInfo, FileChange, RepoInfo, UnixTime},
+};
+
+/// 데모의 "지금". 화면은 상대 시간만 보여서 값 자체는 중요하지 않다.
+pub const NOW: UnixTime = 1_800_000_000;
+
+const M: i64 = 60;
+const H: i64 = 60 * M;
+const D: i64 = 24 * H;
+
+fn file(code: &str, path: &str, lines: Option<(usize, usize)>) -> FileChange {
+    FileChange {
+        path: path.into(),
+        code: code.into(),
+        additions: lines.map(|l| l.0),
+        deletions: lines.map(|l| l.1),
+    }
+}
+
+fn commit(id: &str, summary: &str, age: i64, files: usize) -> CommitInfo {
+    CommitInfo {
+        id: id.into(),
+        summary: summary.into(),
+        time: NOW - age,
+        files_changed: files,
+    }
+}
+
+fn branch(
+    name: &str,
+    upstream: Option<&str>,
+    ahead: usize,
+    merged: bool,
+    head: bool,
+) -> BranchInfo {
+    BranchInfo {
+        name: name.into(),
+        upstream: upstream.map(Into::into),
+        ahead,
+        behind: 0,
+        merged,
+        is_head: head,
+    }
+}
+
+/// 저장소 하나의 공통 부분. 나머지 필드는 호출하는 쪽에서 채운다.
+#[allow(clippy::too_many_arguments)]
+fn repo(
+    name: &str,
+    branch_name: &str,
+    has_upstream: bool,
+    ahead: usize,
+    behind: usize,
+    stash: usize,
+    age: i64,
+    last_msg: &str,
+    activity: [u32; 14],
+) -> RepoInfo {
+    let upstream = has_upstream.then(|| format!("origin/{branch_name}"));
+    let path: PathBuf = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("/"))
+        .join("dev")
+        .join(name);
+    RepoInfo {
+        name: name.into(),
+        path,
+        branch: branch_name.into(),
+        detached: false,
+        upstream: upstream.clone(),
+        has_remote: true,
+        ahead,
+        behind,
+        stash_count: stash,
+        branches: vec![BranchInfo {
+            behind,
+            ..branch(branch_name, upstream.as_deref(), ahead, false, true)
+        }],
+        last_commit: Some(commit("0000000", last_msg, age, 1)),
+        last_activity: Some(NOW - age),
+        activity_14d: Some(activity.to_vec()),
+        ..Default::default()
+    }
+}
+
+/// 변경 파일 수를 staged/unstaged 목록에서 다시 센다.
+fn with_files(mut r: RepoInfo, unstaged: Vec<FileChange>, staged: Vec<FileChange>) -> RepoInfo {
+    r.untracked = unstaged.iter().filter(|f| f.code == "??").count();
+    r.modified = unstaged.iter().filter(|f| f.code != "??").count() + staged.len();
+    r.unstaged = unstaged;
+    r.staged = staged;
+    r
+}
+
+pub fn repos() -> Vec<RepoInfo> {
+    let mut keybar = with_files(
+        repo(
+            "keybar",
+            "main",
+            true,
+            2,
+            0,
+            1,
+            12 * M,
+            "feat: touch id unlock",
+            [0, 1, 0, 2, 3, 0, 0, 1, 4, 2, 0, 3, 5, 4],
+        ),
+        vec![
+            file("M", "src/vault.rs", Some((4, 1))),
+            file("M", "src/ui/menu.rs", Some((12, 7))),
+            file("??", "notes.md", None),
+        ],
+        vec![file("M", "Cargo.toml", Some((1, 0)))],
+    );
+    keybar.unpushed_commits = vec![
+        commit("a3f9c21", "feat: touch id unlock", 3 * H, 3),
+        commit("91be0d4", "refactor: split vault module", 5 * H, 4),
+    ];
+    keybar
+        .branches
+        .push(branch("feat/touch-id", None, 0, false, false));
+    keybar.branches.push(branch(
+        "fix/menu-flicker",
+        Some("origin/fix/menu-flicker"),
+        0,
+        true,
+        false,
+    ));
+
+    let mut trikey = with_files(
+        repo(
+            "trikey",
+            "feat/triple-tap",
+            false,
+            0,
+            0,
+            0,
+            H,
+            "wip: detect 3x keydown window",
+            [0, 0, 0, 0, 0, 0, 1, 2, 3, 0, 1, 2, 4, 2],
+        ),
+        vec![
+            file("M", "Sources/KeyMonitor.swift", None),
+            file("M", "Sources/InputSource.swift", None),
+            file("M", "Sources/App.swift", None),
+            file("M", "README.md", None),
+            file("M", "Package.swift", None),
+        ],
+        vec![],
+    );
+    trikey.unpushed_commits = vec![commit("e1c0a77", "wip: detect 3x keydown window", H, 3)];
+
+    let daily = with_files(
+        repo(
+            "daily-chinese",
+            "main",
+            true,
+            0,
+            0,
+            0,
+            5 * H,
+            "fix: pinyin tone marks",
+            [1, 1, 2, 0, 1, 1, 2, 0, 1, 2, 1, 0, 1, 1],
+        ),
+        vec![
+            file("M", "App/LessonView.swift", None),
+            file("M", "App/Store.swift", None),
+        ],
+        vec![],
+    );
+
+    let mut hanzi = with_files(
+        repo(
+            "hanzi-deckbuilder",
+            "dev",
+            true,
+            4,
+            0,
+            0,
+            26 * H,
+            "feat: radical combo cards",
+            [0, 0, 0, 0, 2, 3, 1, 0, 4, 5, 3, 2, 1, 0],
+        ),
+        vec![file("M", "src/cards.rs", None)],
+        vec![],
+    );
+    hanzi.unpushed_commits = vec![
+        commit("4c2e9a0", "feat: radical combo cards", 26 * H, 2),
+        commit("77ad102", "feat: deck shuffle", 28 * H, 1),
+        commit("0b9e3f1", "chore: assets", 2 * D, 6),
+        commit("d12f8c3", "test: combo rules", 2 * D + 3 * H, 1),
+    ];
+
+    let economy = repo(
+        "economy-web-game",
+        "main",
+        true,
+        0,
+        0,
+        0,
+        30 * H,
+        "feat: market price ticks",
+        [0, 0, 0, 0, 0, 1, 2, 3, 2, 4, 1, 2, 1, 0],
+    );
+    let vocab = repo(
+        "vocab-answer-extractor",
+        "main",
+        true,
+        0,
+        3,
+        0,
+        2 * D,
+        "feat: batch OCR",
+        [0, 1, 3, 2, 0, 0, 1, 2, 1, 0, 0, 1, 0, 0],
+    );
+    let team = repo(
+        "team-tasks",
+        "main",
+        true,
+        0,
+        0,
+        2,
+        3 * D,
+        "fix: due date sort",
+        [2, 1, 3, 2, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0],
+    );
+    let idea = repo(
+        "idea-inbox",
+        "main",
+        true,
+        0,
+        0,
+        0,
+        6 * D,
+        "feat: quick capture hotkey",
+        [1, 2, 0, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0],
+    );
+
+    let mut korean = repo(
+        "korean-pronunciation",
+        "ui-rework",
+        false,
+        0,
+        0,
+        0,
+        9 * D,
+        "ui: waveform view",
+        [3, 2, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+    korean.unpushed_commits = vec![
+        commit("5a0c7e2", "ui: waveform view", 9 * D, 2),
+        commit("c33b190", "ui: new palette", 10 * D, 3),
+    ];
+
+    let launcher = repo(
+        "project-launcher",
+        "main",
+        true,
+        0,
+        0,
+        0,
+        12 * D,
+        "feat: resume card",
+        [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+    let spider = repo(
+        "spider-notify",
+        "main",
+        true,
+        0,
+        0,
+        0,
+        24 * D,
+        "anim: web drop",
+        [0; 14],
+    );
+    let cat = with_files(
+        repo(
+            "desktop-cat",
+            "main",
+            true,
+            0,
+            0,
+            0,
+            31 * D,
+            "sprite: walk cycle",
+            [0; 14],
+        ),
+        vec![
+            file("M", "Sources/CatSprite.swift", None),
+            file("??", "assets/cat_sleep.png", None),
+            file("??", "assets/cat_yawn.png", None),
+        ],
+        vec![],
+    );
+    let juju = repo(
+        "juju_store",
+        "main",
+        true,
+        0,
+        1,
+        0,
+        40 * D,
+        "db: seed products",
+        [0; 14],
+    );
+    let dotfiles = repo(
+        "dotfiles",
+        "main",
+        true,
+        0,
+        0,
+        0,
+        58 * D,
+        "zsh: aliases",
+        [0; 14],
+    );
+
+    vec![
+        keybar, trikey, daily, hanzi, economy, vocab, team, idea, korean, launcher, spider, cat,
+        juju, dotfiles,
+    ]
+}
+
+fn log(time: &str, repo: &str, message: &str, kind: LogKind) -> LogEntry {
+    LogEntry {
+        time: time.into(),
+        repo: repo.into(),
+        message: message.into(),
+        kind,
+    }
+}
+
+/// 데모 App: 시안 1번 화면 상태.
+pub fn app() -> App {
+    let mut app = App::new();
+    app.repos = repos();
+    app.now = NOW;
+    app.root_label = "~/dev".into();
+    app.last_scan = Some(NOW - 2);
+    app.auto_fetch_minutes = 5;
+    // 오래된 것부터 넣으면 최신이 위로 온다.
+    app.push_log(log(
+        "16:16:30",
+        "keybar",
+        "2 commits not pushed for 3h",
+        LogKind::Warning,
+    ));
+    app.push_log(log(
+        "16:20:51",
+        "trikey",
+        "branch feat/triple-tap has no upstream",
+        LogKind::Warning,
+    ));
+    app.push_log(log(
+        "16:21:04",
+        "vocab-answer-extractor",
+        "3 new commits on origin/main",
+        LogKind::Remote,
+    ));
+    app.push_log(log(
+        "16:21:04",
+        "fetch",
+        "14 repos ok (1.8s)",
+        LogKind::Success,
+    ));
+    app
+}
