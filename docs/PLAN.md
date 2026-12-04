@@ -91,3 +91,8 @@
 - 2026-12-04: (3단계) 상세 정보(줄 수·14일 활동)는 대시보드 선택 저장소와 상세 화면 저장소에 대해서만 worker 에서 계산. 주기 재스캔이 행을 바꾸면 이전 값을 유지한 채 다시 계산 요청 (깜빡임 없음).
 - 2026-12-04: (3단계) 데모도 같은 worker 경로를 타도록 데모 백엔드(`demo::scanner`)를 둠: diff 는 시안 내용, stage 토글은 "demo mode is read-only" 로 거부.
 - 2026-12-04: (3단계) Branches/Commits/Stash 탭은 DESIGN 대로 목록만 크게 보여주는 단순 화면 (stash 는 개수만 — 내용 보기는 6단계).
+- 2026-12-04: (3단계 데이터) `scan/detail.rs` — `fill_detail`·`file_diff`·`toggle_stage`. 줄 수는 HEAD↔index, index↔workdir diff 두 번을 한 번씩만 만들고 `Patch::line_stats` 로 파일별로 셈. 4MB 넘는 파일은 바이너리 취급(None), 파일 2000개 넘으면 나머지는 None (거대한 untracked 폴더 대비).
+- 2026-12-04: (3단계 데이터) untracked 폴더 항목(`dir/`)의 줄 수는 안쪽 텍스트 파일 합 (.gitignore 반영, 바이너리 제외, 텍스트가 없으면 None). `file_diff(.., "dir/", false)` 는 파일마다 경로 Meta 줄 + 전체 Add, `toggle_stage("dir/")` 는 안쪽 전체 add / index 에서 그 아래 전부 되돌림.
+- 2026-12-04: (3단계 데이터) diff 의 파일 헤더(`diff --git`, `---/+++`)는 넣지 않음 (경로는 패널 제목에 있음). 끝 개행 없음은 Meta `\ No newline at end of file`. pathspec 은 glob 해석을 끈 정확한 경로. CR 은 줄 끝에서 뗌.
+- 2026-12-04: (3단계 데이터) `activity_14d` 는 `refs/heads/*` + (detached 면) HEAD 를 committer 시각순 revwalk, 14일 창 밖 커밋을 만나면 중단. 날짜는 `chrono::Local` 기준, 미래 시각 커밋은 버림. 커밋 시각이 뒤섞인(시계 틀린) 이력에선 창 안 커밋 일부를 놓칠 수 있음.
+- 2026-12-04: (3단계 데이터) unstage 는 `reset_default` 대신 HEAD 트리 항목으로 index 항목을 직접 되돌림 (stat 0, pathspec glob 문제 없음). HEAD 에 없거나 커밋이 없으면 `remove_path`. `detail.rs` 에 임시 `#![allow(dead_code)]` — worker/app 에 연결하면 지운다.
