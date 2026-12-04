@@ -56,7 +56,7 @@
 - [x] README.md: 설치(`cargo install --path .`), 설정 예시, 키 목록, 스크린샷 자리
 
 ## 6단계 — 선택
-- [ ] 파일 감시(`notify`)로 변경 즉시 반영, 주기 재스캔 대체
+- [x] 파일 감시(`notify`)로 변경 즉시 반영, 주기 재스캔 대체
 - [x] `c` 커밋 메시지 입력 팝업
 - [x] Branches / Commits / Stash 탭 완성
 - [ ] Homebrew tap 배포
@@ -118,3 +118,7 @@
 - 2026-12-04: (6단계) stash 항목은 App 쪽 `StashItem` 으로 옮겨 담음 (UI 가 scan 내부 타입에 묶이지 않게). Commits 탭은 최근 50개, 안 올린 커밋은 `↑`.
 - 2026-12-04: (6단계) Homebrew tap 은 원격 저장소가 없어서 `packaging/homebrew/` 에 formula 템플릿·배포 순서만 준비 (공개는 사용자 확인 뒤). formula 의 `license "MIT"` 는 자리값.
 - 2026-12-04: (6단계) 완료 확인: 임시 저장소에서 팝업으로 커밋 생성, Commits 탭에 표시, Stash 탭에 stash 와 diff 표시.
+- 2026-12-04: (6단계 감시) `src/watch.rs` `RepoWatcher` — `notify` 9 (macOS FSEvents) 하나로 저장소 루트들을 재귀 감시, 자체 디바운스(조용히 300ms, 계속 바뀌어도 최대 2초마다 한 번). 경로는 정규화(`/private/var/…`)해서 가장 긴 접두 경로로 저장소를 찾고, 알릴 때는 `set_repos` 에 넘긴 경로 그대로. `.git` 안은 `HEAD`·`index`·`refs/**`·`packed-refs`·`*_HEAD`·`logs/HEAD` 만 신호(`*.lock` 제외), 작업 트리는 저장소별로 한 번 연 git2 `status_should_ignore` 로 .gitignore 거름. 감시 실패한 저장소는 건너뛰고(`update_paths` 오류의 나머지를 이어서 적용), 목록에서 빠진 저장소의 대기 중 알림은 버림. 링크드 worktree(`.git` 이 파일)의 git 디렉터리 변경은 못 봄.
+- 2026-12-04: (6단계) 파일 감시가 바뀐 저장소만 다시 읽음 (worker `RefreshRepo`). 감시 중엔 전체 재스캔을 새 저장소·지운 저장소 찾기용으로만 `max(refresh_seconds, 300초)` 마다. 감시를 못 켜면 Log 에 남기고 기존 주기 재스캔으로 계속. 스캔이 끝날 때마다 감시 대상 목록을 맞춤.
+- 2026-12-04: (6단계) 완료 확인: TUI 실행 중 밖에서 파일을 고치자 0.43초 만에 그 행이 `✎ dirty` 로 바뀜.
+- 2026-12-04: (6단계) Homebrew tap 공개는 아직 — GitHub 원격·라이선스가 정해지면 `packaging/homebrew/README.md` 순서대로.

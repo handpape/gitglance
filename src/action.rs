@@ -182,6 +182,10 @@ pub enum Action {
         index: usize,
         result: Result<Vec<DiffLine>, String>,
     },
+    /// 파일 감시: 이 저장소가 바뀌었다
+    RepoChanged(PathBuf),
+    /// 감시로 다시 읽은 저장소 하나
+    RepoRefreshed(Box<RepoInfo>),
 }
 
 impl Action {

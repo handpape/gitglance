@@ -155,7 +155,12 @@ pub enum Job {
         repo: PathBuf,
         index: usize,
     },
+    /// 파일 감시로 바뀐 저장소 하나만 다시 읽기
+    RefreshRepo(PathBuf),
 }
+
+/// 파일 감시 중일 때 전체 재스캔 주기 하한 (새로 생긴·지운 저장소 찾기용)
+pub const WATCH_RESCAN_SECS: u64 = 300;
 
 /// TUI 밖에서 실행할 외부 도구
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,6 +367,10 @@ pub struct App {
     pub no_color: bool,
     /// `c` 커밋 메시지 입력 중
     pub commit_input: Option<String>,
+    /// 파일 감시가 켜져 있으면 주기 재스캔은 새 저장소 찾기용으로만 (느리게)
+    pub watching: bool,
+    /// RefreshRepo 진행 중인 저장소
+    refresh_pending: HashSet<PathBuf>,
 }
 
 impl Default for App {
@@ -404,6 +413,8 @@ impl Default for App {
             external: None,
             no_color: false,
             commit_input: None,
+            watching: false,
+            refresh_pending: HashSet::new(),
         }
     }
 }
@@ -834,9 +845,12 @@ impl App {
                         self.start_fetch_all(false);
                     }
                 }
-                let due = self
-                    .last_scan
-                    .is_some_and(|t| now - t >= self.refresh_seconds as i64);
+                let interval = if self.watching {
+                    self.refresh_seconds.max(WATCH_RESCAN_SECS)
+                } else {
+                    self.refresh_seconds
+                };
+                let due = self.last_scan.is_some_and(|t| now - t >= interval as i64);
                 if self.refresh_seconds > 0 && due {
                     self.request_scan(false);
                 }
@@ -1044,6 +1058,25 @@ impl App {
                 self.open_detail();
                 if let Some(d) = self.detail.as_mut() {
                     d.tab = DetailTab::Stash;
+                }
+            }
+            Action::RepoChanged(path) => {
+                // 전체 스캔 중이면 그 결과가 곧 온다
+                let known = self.repos.iter().any(|r| r.path == path);
+                if known && self.scanning.is_none() && self.refresh_pending.insert(path.clone()) {
+                    self.jobs.push(Job::RefreshRepo(path));
+                }
+            }
+            Action::RepoRefreshed(info) => {
+                self.refresh_pending.remove(&info.path);
+                if self.repos.iter().any(|r| r.path == info.path) {
+                    let path = info.path.clone();
+                    self.replace_repo(*info);
+                    // 상세 정보(줄 수·diff)도 새로
+                    if self.detail_target().as_ref() == Some(&path) {
+                        self.detail_stale.insert(path);
+                    }
+                    self.clamp_detail();
                 }
             }
             Action::ShowHelp => self.help = true,
@@ -1967,5 +2000,45 @@ mod tests {
             .filter(|j| matches!(j, Job::LoadHistory(_)))
             .count();
         assert_eq!(n, 1, "history requested once while pending");
+    }
+
+    #[test]
+    fn watched_change_refreshes_one_repo() {
+        let mut app = App::new();
+        app.repos = vec![*repo_at("/a"), *repo_at("/b")];
+        app.jobs.clear();
+        app.update(Action::RepoChanged("/a".into()));
+        app.update(Action::RepoChanged("/a".into())); // 진행 중엔 한 번만
+        app.update(Action::RepoChanged("/unknown".into()));
+        let refreshes: Vec<_> = app
+            .jobs
+            .iter()
+            .filter(|j| matches!(j, Job::RefreshRepo(_)))
+            .collect();
+        assert_eq!(refreshes, [&Job::RefreshRepo("/a".into())]);
+        let mut changed = repo_at("/a");
+        changed.modified = 2;
+        app.update(Action::RepoRefreshed(changed));
+        assert_eq!(app.repos[0].modified, 2);
+        app.jobs.clear();
+        app.update(Action::RepoChanged("/a".into()));
+        assert!(app.jobs.iter().any(|j| matches!(j, Job::RefreshRepo(_))));
+    }
+
+    #[test]
+    fn watching_slows_periodic_rescan() {
+        let mut app = App::new();
+        app.refresh_seconds = 10;
+        app.watching = true;
+        app.update(Action::ScanStarted { total: 0 });
+        app.update(Action::ScanFinished { millis: 1 });
+        let tick = |now| Action::Tick {
+            now,
+            clock: String::new(),
+        };
+        app.update(tick(60));
+        assert!(!app.scan_requested);
+        app.update(tick(WATCH_RESCAN_SECS as i64));
+        assert!(app.scan_requested);
     }
 }

@@ -175,6 +175,9 @@ pub fn spawn_job(job: Job, scanner: Scanner, tx: Sender<Action>) -> thread::Join
                     result,
                 });
             }
+            Job::RefreshRepo(repo) => {
+                let _ = tx.send(Action::RepoRefreshed(Box::new((scanner.collect)(&repo))));
+            }
             Job::ToggleStage { repo, file, staged } => {
                 if let Err(message) = (scanner.toggle)(&repo, &file, staged) {
                     let _ = tx.send(Action::JobFailed {

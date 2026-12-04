@@ -7,6 +7,7 @@ mod demo;
 mod git_cli;
 mod scan;
 mod ui;
+mod watch;
 mod worker;
 
 use std::{
@@ -217,6 +218,27 @@ fn run(
     let debug_panic = cfg!(debug_assertions) && std::env::var_os("GITGLANCE_DEBUG_PANIC").is_some();
     let (tx, rx) = mpsc::channel();
     let mut last_tick: Option<Instant> = None;
+    // 파일 감시: 실패하면 주기 재스캔으로 계속 간다
+    let mut watcher = if live {
+        let wtx = tx.clone();
+        match watch::RepoWatcher::new(move |path| {
+            let _ = wtx.send(Action::RepoChanged(path));
+        }) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                app.update(Action::JobFailed {
+                    repo: PathBuf::from("watch"),
+                    message: format!("file watching unavailable: {e}"),
+                });
+                None
+            }
+        }
+    } else {
+        None
+    };
+    app.watching = watcher.is_some();
+    // 감시 대상은 스캔이 끝날 때마다 맞춘다
+    let mut watched_scan = None;
     let mut g_since: Option<Instant> = None;
 
     while !app.should_quit {
@@ -262,6 +284,18 @@ fn run(
         }
         while let Ok(action) = rx.try_recv() {
             app.update(action);
+        }
+        if let Some(w) = watcher.as_mut() {
+            if app.scanning.is_none() && app.last_scan != watched_scan {
+                watched_scan = app.last_scan;
+                let paths: Vec<PathBuf> = app.repos.iter().map(|r| r.path.clone()).collect();
+                if let Err(e) = w.set_repos(&paths) {
+                    app.update(Action::JobFailed {
+                        repo: PathBuf::from("watch"),
+                        message: e.to_string(),
+                    });
+                }
+            }
         }
 
         terminal.draw(|frame| ui::draw(frame, &app))?;
