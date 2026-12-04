@@ -13,11 +13,12 @@ use ratatui::{
 
 use super::{
     theme,
-    widgets::{age, display_path, key_hints, pad, panel, section_header, sparkline, truncate},
+    widgets::{age, key_hints, pad, panel, section_header, sparkline, truncate},
 };
 use crate::{
     app::{App, Tab},
     scan::{
+        display_path,
         repo::{FileChange, RepoInfo},
         status::current_branch_unpublished,
     },

@@ -24,8 +24,8 @@ use ratatui::{
 
 use crate::{
     action::Action,
-    app::App,
-    scan::repo::RepoInfo,
+    app::{App, Sort},
+    config::{Config, SortKey},
     worker::{spawn_scan, Scanner},
 };
 
@@ -54,13 +54,16 @@ struct Cli {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.json {
+        // 에러면 anyhow 가 메시지를 찍고 종료 코드 1.
+        return run_json(&cli);
+    }
     let (app, scanner) = if cli.demo {
         (demo::app(), None)
     } else {
-        let mut app = App::new();
-        app.refresh_seconds = 10;
-        app.update(Action::Rescan);
-        (app, Some(placeholder_scanner()))
+        // 설정·루트 오류는 TUI 를 띄우기 전에 종료 코드 1 로.
+        let (app, scanner) = live_setup(&cli)?;
+        (app, Some(scanner))
     };
 
     // ratatui::init 은 raw mode + alternate screen 을 켜고, 패닉 시 터미널을 복구하는 훅을 설치한다.
@@ -71,15 +74,59 @@ fn main() -> Result<()> {
     result
 }
 
-/// 2단계 스캔 코어(별도 브랜치)를 합치기 전까지 쓰는 빈 스캐너.
-fn placeholder_scanner() -> Scanner {
-    Scanner {
-        discover: Arc::new(Vec::new),
-        collect: Arc::new(|p: &Path| RepoInfo {
-            path: p.to_path_buf(),
-            ..Default::default()
-        }),
+/// `--json`: TUI 없이 스캔 결과를 출력하고 끝낸다.
+fn run_json(cli: &Cli) -> Result<()> {
+    let (_, roots, opts) = load_scan_settings(cli)?;
+    let paths = scan::discover(&roots, &opts)?;
+    let repos = scan::scan_all(&paths);
+    println!("{}", serde_json::to_string_pretty(&repos)?);
+    Ok(())
+}
+
+/// 설정 + 루트 + 탐색 옵션. 루트가 없으면 에러.
+fn load_scan_settings(cli: &Cli) -> Result<(Config, Vec<PathBuf>, scan::DiscoverOptions)> {
+    let config = Config::load(cli.config.as_deref())?;
+    let roots = config.resolve_roots(&cli.roots);
+    for root in &roots {
+        if !root.is_dir() {
+            anyhow::bail!("root folder not found: {}", root.display());
+        }
     }
+    let opts = scan::DiscoverOptions {
+        max_depth: cli.depth.unwrap_or(config.max_depth),
+        ignore: config.ignore.clone(),
+    };
+    Ok((config, roots, opts))
+}
+
+/// 실제 저장소용 App 과 스캐너. 첫 스캔은 요청만 해 두고 루프에서 띄운다 (화면이 먼저 뜨게).
+fn live_setup(cli: &Cli) -> Result<(App, Scanner)> {
+    let (config, roots, opts) = load_scan_settings(cli)?;
+    let mut app = App::new();
+    app.stale_days = config.stale_days;
+    app.refresh_seconds = config.refresh_seconds;
+    app.sort = match config.default_sort {
+        SortKey::Activity => Sort::Activity,
+        SortKey::Status => Sort::Status,
+        SortKey::Name => Sort::Name,
+    };
+    app.root_label = roots
+        .iter()
+        .map(|r| scan::display_path(r))
+        .collect::<Vec<_>>()
+        .join(", ");
+    app.update(Action::Rescan);
+
+    let scanner = Scanner {
+        // 루트가 스캔 사이에 사라지면 빈 목록 (행이 모두 빠진다)
+        discover: Arc::new(move || scan::discover(&roots, &opts).unwrap_or_default()),
+        // 한 저장소에서 패닉이 나도 그 행만 error
+        collect: Arc::new(|p: &Path| {
+            std::panic::catch_unwind(|| scan::repo::collect(p))
+                .unwrap_or_else(|_| scan::repo::error_info(p, "panic while reading repository"))
+        }),
+    };
+    Ok((app, scanner))
 }
 
 fn tick() -> Action {

@@ -1,7 +1,5 @@
 //! 공통 위젯: 제목 달린 Block, 키 힌트 바, sparkline 문자열, 문자열 도우미.
 
-use std::path::Path;
-
 use ratatui::{
     style::Style,
     text::{Line, Span},
@@ -115,20 +113,6 @@ pub fn age(now: UnixTime, then: UnixTime) -> String {
     } else {
         format!("{}y", d / 365)
     }
-}
-
-/// 홈 디렉터리를 `~` 로 줄인 표시용 경로
-pub fn display_path(path: &Path) -> String {
-    if let Some(home) = dirs::home_dir() {
-        if let Ok(rest) = path.strip_prefix(&home) {
-            return if rest.as_os_str().is_empty() {
-                "~".into()
-            } else {
-                format!("~/{}", rest.display())
-            };
-        }
-    }
-    path.display().to_string()
 }
 
 /// 섹션 제목 + 나머지 폭을 BORDER 색 `─` 로 채운 줄: `Changes (4) ───────`

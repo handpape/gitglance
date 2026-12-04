@@ -18,11 +18,6 @@ pub enum Status {
 }
 
 impl Status {
-    /// 우선순위 숫자 (0 이 가장 급함)
-    pub fn priority(self) -> u8 {
-        self as u8
-    }
-
     /// 기호 (색만으로 구분하지 않기 위해 항상 붙인다)
     pub fn symbol(self) -> &'static str {
         match self {
@@ -233,6 +228,6 @@ mod tests {
         assert_eq!(Status::Dirty.label(), "✎ dirty");
         assert_eq!(Status::Error.label(), "! error");
         assert_eq!(Status::Conflict.label(), "‼ conflict");
-        assert_eq!(Status::Clean.priority(), 6);
+        assert!(Status::Error < Status::Clean);
     }
 }
