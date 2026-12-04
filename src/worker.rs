@@ -39,6 +39,10 @@ pub type FetchFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
 pub type PushFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
 /// (저장소, 브랜치) → `git branch -d`
 pub type DeleteBranchFn = dyn Fn(&Path, &str) -> Result<(), String> + Send + Sync;
+/// (저장소, 파일, untracked 인지) → 변경 버리기
+pub type DiscardFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
+/// 저장소 하나 `git pull --ff-only`
+pub type PullFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
 
 /// (저장소, 메시지) → 새 커밋 해시
 pub type CommitFn = dyn Fn(&Path, &str) -> Result<String, String> + Send + Sync;
@@ -66,6 +70,8 @@ pub struct Scanner {
     pub history: Arc<HistoryFn>,
     pub stash_list: Arc<StashListFn>,
     pub stash_diff: Arc<StashDiffFn>,
+    pub discard: Arc<DiscardFn>,
+    pub pull: Arc<PullFn>,
 }
 
 /// 쓰기 작업 뒤 행을 새로 읽는다: 상세 정보까지 되면 그걸로, 아니면 기본 수집.
@@ -178,6 +184,24 @@ pub fn spawn_job(job: Job, scanner: Scanner, tx: Sender<Action>) -> thread::Join
             Job::RefreshRepo(repo) => {
                 let _ = tx.send(Action::RepoRefreshed(Box::new((scanner.collect)(&repo))));
             }
+            Job::Discard {
+                repo,
+                file,
+                untracked,
+            } => {
+                let result = (scanner.discard)(&repo, &file, untracked);
+                let _ = tx.send(Action::DiscardDone {
+                    repo: repo.clone(),
+                    file,
+                    result,
+                });
+                let _ = tx.send(load(repo));
+            }
+            Job::Pull(repo) => {
+                let result = (scanner.pull)(&repo);
+                let info = reread(&scanner, &repo);
+                let _ = tx.send(Action::PullDone { repo, result, info });
+            }
             Job::ToggleStage { repo, file, staged } => {
                 if let Err(message) = (scanner.toggle)(&repo, &file, staged) {
                     let _ = tx.send(Action::JobFailed {
@@ -266,7 +290,53 @@ mod tests {
             history: Arc::new(|_: &Path, _: usize| Ok(Vec::new())),
             stash_list: Arc::new(|_: &Path| Ok(Vec::new())),
             stash_diff: Arc::new(|_: &Path, _: usize| Ok(Vec::new())),
+            discard: Arc::new(|_: &Path, f: &str, _: bool| {
+                if f == "gone.txt" {
+                    Err("gone.txt has no unstaged changes".into())
+                } else {
+                    Ok(())
+                }
+            }),
+            pull: Arc::new(|p: &Path| {
+                if p.ends_with("diverged") {
+                    Err("Not possible to fast-forward, aborting.".into())
+                } else {
+                    Ok(())
+                }
+            }),
         }
+    }
+
+    #[test]
+    fn discard_reports_then_reloads() {
+        let (tx, rx) = mpsc::channel();
+        let job = Job::Discard {
+            repo: "/r".into(),
+            file: "gone.txt".into(),
+            untracked: false,
+        };
+        spawn_job(job, fake(Arc::new(Vec::new)), tx).join().unwrap();
+        let msgs: Vec<Action> = rx.try_iter().collect();
+        assert!(
+            matches!(&msgs[0], Action::DiscardDone { file, result: Err(_), .. } if file == "gone.txt")
+        );
+        assert!(matches!(&msgs[1], Action::DetailLoaded { .. }));
+    }
+
+    #[test]
+    fn pull_reports_result_with_reread_info() {
+        let (tx, rx) = mpsc::channel();
+        spawn_job(
+            Job::Pull("/x/diverged".into()),
+            fake(Arc::new(Vec::new)),
+            tx,
+        )
+        .join()
+        .unwrap();
+        let msgs: Vec<Action> = rx.try_iter().collect();
+        assert!(
+            matches!(&msgs[0], Action::PullDone { result: Err(e), .. } if e.contains("fast-forward"))
+        );
     }
 
     #[test]

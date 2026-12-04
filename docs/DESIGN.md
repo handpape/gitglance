@@ -117,7 +117,7 @@ Stash
 
 ### 키 (대시보드)
 `↑↓/jk` move · `⏎` open · `f` fetch all · `P` push unpushed · `o` open in editor · `/` filter · `1-4` tabs · `s` sort · `?` help · `q` quit
-(힌트 바에 안 보여도 동작: `r` rescan, `t` shell, `g` lazygit, `y` copy path, `g g`/`G` 처음/끝)
+(힌트 바에 안 보여도 동작: `r` rescan, `F` pull behind, `t` shell, `g` lazygit, `y` copy path, `g g`/`G` 처음/끝)
 
 ### `/` 이름 필터
 키 힌트 줄이 입력 줄로 바뀐다: `/ chin▏` — 입력할 때마다 REPO 이름 부분일치로 걸러짐(대소문자 무시). `⏎` 확정, `esc` 취소. 확정된 필터는 헤더에 `filter: chin ×`로 표시.
@@ -147,6 +147,16 @@ Stash
 - Not pushed: `a3f9c21  feat: touch id unlock      3 files · 3h ago`, 마지막 줄 경고 `2 commits waiting 3h+ · press p to push to origin/main` (`UNPUSHED`, 3시간 이상일 때만).
 
 키: `⇥` switch panel · `space` stage/unstage · `c` commit · `p` push · `d` delete merged · `g` open lazygit · `esc` back
+(힌트 바에 안 보여도 동작: `x` discard — Unstaged 패널에서만)
+
+### `x` 변경 버리기 확인 팝업
+기존 확인 팝업(위험 테두리 `UNPUSHED`) 재사용. 제목 ` Discard changes `, 버튼 `Discard`.
+```
+src/ui/menu.rs   +12 −7 will be discarded            ← 추적 파일 (줄 수 모르면 "changes will be discarded")
+notes.md   untracked — the file will be removed       ← untracked
+The current file goes to the Trash — restore it from Finder.
+Staged changes are kept.                              ← 추적 파일이고 staged 부분이 있을 때만
+```
 
 ## 5. 화면 3 — 일괄 push 확인 (`P`)
 
@@ -172,6 +182,16 @@ Stash
 - 버튼: Cancel은 테두리만, Push는 배경 `UNPUSHED` 글자 `BG` 굵게. 버튼 라벨의 숫자는 선택 수에 따라 바뀜. 0개면 Push 버튼 `DIM`.
 - 진행 중: 각 행 오른쪽이 `⠋ pushing…` 스피너 → `✓ pushed` / `✗ <에러 첫 줄>`로 바뀌고, 모두 끝나면 버튼이 `⏎ Close`.
 - 키: `↑↓` 이동 · `space` toggle · `a` select all · `⏎` push · `esc` cancel
+
+### 일괄 pull 팝업 (`F`)
+화면 3과 같은 틀. 다른 점만:
+- 테두리·제목 `BEHIND`: ` Pull behind repos `
+- 첫 줄 `3 repos are behind their upstream (as of last fetch).` `DIM`
+- 행: `[x] vocab-answer-extractor  main ← origin/main          ↓3 commits` (수치 `BEHIND`). 갈라진 저장소는 오른쪽 `↓3 ↑1 diverged` (`UNPUSHED`), 기본 해제.
+- 경고(선택된 것 중 dirty 가 있을 때): `! <이름> also has uncommitted changes.` `DIRTY` + `  Pull stops if they would be overwritten.` `DIM`
+- 고정 안내: `  Runs git pull --ff-only — never merges or rebases.` `DIM`
+- 버튼 `⏎  Pull N repos` (배경 `BEHIND`), 진행 `⠋ pulling…` → `✓ pulled` / `✗ <에러>`.
+- 대상이 없으면 팝업 대신 Log: `nothing to pull — press f to fetch first`.
 
 ## 6. 도움말 (`?`)
 

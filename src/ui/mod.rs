@@ -327,6 +327,21 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_pull_modal() {
+        let mut app = demo::app();
+        app.update(Action::OpenPullModal);
+        insta::assert_snapshot!(render(&app).backend());
+    }
+
+    #[test]
+    fn snapshot_discard_confirm_popup() {
+        let mut app = demo::app();
+        app.update(Action::OpenDetail);
+        app.update(Action::AskDiscard);
+        insta::assert_snapshot!(render(&app).backend());
+    }
+
+    #[test]
     fn push_modal_progress_and_close() {
         let mut app = demo::app();
         app.update(Action::OpenPushModal);

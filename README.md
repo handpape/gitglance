@@ -44,6 +44,7 @@ gitglance ~/dev ~/work      # 지정 폴더 스캔
 gitglance                   # 설정의 roots, 없으면 현재 폴더
 gitglance --demo            # 가짜 데이터로 화면만
 gitglance --json ~/dev      # TUI 없이 JSON 출력
+gitglance --check ~/dev     # 손봐야 할 저장소만 출력 (있으면 종료 코드 2)
 ```
 
 옵션: `--depth N` (탐색 깊이), `--config PATH` (설정 파일).
@@ -80,6 +81,7 @@ default_sort = "activity"    # activity | status | name
 | `r` | 재스캔 (네트워크 없음) |
 | `f` | 모든 저장소 fetch |
 | `P` | 안 올린 커밋 일괄 push (확인 팝업) |
+| `F` | 뒤처진 저장소 일괄 pull (확인 팝업, `git pull --ff-only` — 병합·rebase 안 함) |
 | `o` | 에디터로 열기 |
 | `t` | 그 폴더에서 셸 (나가면 복귀) |
 | `g` | lazygit (나가면 복귀) |
@@ -97,7 +99,11 @@ default_sort = "activity"    # activity | status | name
 | `space` | stage / unstage (확인 팝업) |
 | `p` | 현재 브랜치 push (확인 팝업, upstream 없으면 `-u origin`) |
 | `d` | 병합된 브랜치 삭제 (확인 팝업, `git branch -d`) |
+| `x` | Unstaged 패널에서 선택 파일의 변경 버리기 (확인 팝업, 지금 파일은 휴지통으로 — staged 부분은 유지) |
 | `esc` | 대시보드로 |
+
+`--check` 는 dirty·unpushed·conflict·error 저장소를 한 줄씩 출력하고, 하나라도 있으면 종료 코드 2
+(모두 깨끗하면 0, 설정·루트 오류는 1)라서 셸 프롬프트·cron·맥 종료 전 확인에 쓸 수 있습니다.
 
 push·브랜치 삭제 같은 쓰기 작업은 모두 확인 팝업을 거치고, 실패하면 Log 창에 이유가 남습니다.
 fetch·push 는 `git` 명령을 그대로 실행하므로 SSH 키·credential helper 설정을 그대로 씁니다.

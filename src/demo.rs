@@ -470,6 +470,8 @@ pub fn scanner() -> Scanner {
         history: Arc::new(|p: &Path, limit: usize| Ok(history(p, limit))),
         stash_list: Arc::new(|p: &Path| Ok(stashes(p))),
         stash_diff: Arc::new(|_: &Path, _: usize| Ok(stash_diff())),
+        discard: Arc::new(|_: &Path, _: &str, _: bool| Err("demo mode is read-only".to_string())),
+        pull: Arc::new(|_: &Path| Err("demo mode has no network".to_string())),
     }
 }
 

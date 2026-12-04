@@ -157,6 +157,14 @@ pub enum Job {
     },
     /// 파일 감시로 바뀐 저장소 하나만 다시 읽기
     RefreshRepo(PathBuf),
+    /// unstaged 변경 버리기 (휴지통으로 옮긴 뒤 index 에서 되살림)
+    Discard {
+        repo: PathBuf,
+        file: String,
+        untracked: bool,
+    },
+    /// `git pull --ff-only`
+    Pull(PathBuf),
 }
 
 /// 파일 감시 중일 때 전체 재스캔 주기 하한 (새로 생긴·지운 저장소 찾기용)
@@ -178,13 +186,20 @@ pub struct External {
     pub name: String,
 }
 
-/// 일괄 push 팝업의 행 상태
+/// 일괄 push·pull 팝업의 행 상태
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushState {
     Idle,
-    Pushing,
-    Pushed,
+    Running,
+    Done,
     Failed(String),
+}
+
+/// 화면 3 팝업 종류 — 같은 틀로 일괄 push 와 일괄 pull 을 그린다
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalKind {
+    Push,
+    Pull,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,15 +210,18 @@ pub struct PushRow {
     /// `origin/main`, 새 브랜치면 None
     pub upstream: Option<String>,
     pub ahead: usize,
+    /// pull 팝업: 원격에만 있는 커밋 수
+    pub behind: usize,
     /// 커밋 안 한 변경이 있음 (push 되지 않고 남는다는 경고용)
     pub dirty: bool,
     pub checked: bool,
     pub state: PushState,
 }
 
-/// 화면 3 — 일괄 push 확인
+/// 화면 3 — 일괄 push(·pull) 확인
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushModal {
+    pub kind: ModalKind,
     pub rows: Vec<PushRow>,
     pub sel: usize,
     /// push 를 시작했는지 (시작 후엔 선택 변경 불가)
@@ -216,7 +234,7 @@ impl PushModal {
     }
 
     pub fn finished(&self) -> bool {
-        self.started && !self.rows.iter().any(|r| r.state == PushState::Pushing)
+        self.started && !self.rows.iter().any(|r| r.state == PushState::Running)
     }
 }
 
@@ -1087,6 +1105,53 @@ impl App {
                 Err(e) => self.log_now(&repo, e, LogKind::Error),
             },
             Action::OpenPushModal => self.open_push_modal(),
+            Action::OpenPullModal => self.open_pull_modal(),
+            Action::DiscardDone { repo, file, result } => {
+                let name = repo_name(&repo);
+                match result {
+                    Ok(()) => self.log_now(
+                        &name,
+                        format!("discarded {file} (moved to Trash)"),
+                        LogKind::Success,
+                    ),
+                    Err(e) => self.log_now(&name, format!("discard failed: {e}"), LogKind::Error),
+                }
+            }
+            Action::PullDone { repo, result, info } => {
+                let name = info.name.clone();
+                let before = self
+                    .repos
+                    .iter()
+                    .find(|r| r.path == repo)
+                    .map_or(0, |r| r.behind);
+                let state = match &result {
+                    Ok(()) => {
+                        let up = info.upstream.clone().unwrap_or_else(|| "upstream".into());
+                        let n = before.saturating_sub(info.behind);
+                        let msg = if n == 0 {
+                            format!("pulled from {up}")
+                        } else {
+                            let s = if n == 1 { "" } else { "s" };
+                            format!("pulled {n} commit{s} from {up}")
+                        };
+                        self.log_now(&name, msg, LogKind::Success);
+                        PushState::Done
+                    }
+                    Err(e) => {
+                        self.log_now(&name, format!("pull failed: {e}"), LogKind::Error);
+                        PushState::Failed(e.clone())
+                    }
+                };
+                if let Some(m) = &mut self.push_modal {
+                    if let Some(row) = m.rows.iter_mut().find(|r| r.path == repo) {
+                        row.state = state;
+                    }
+                }
+                if info.error.is_none() {
+                    self.replace_repo(*info);
+                    self.clamp_detail();
+                }
+            }
             Action::FetchDone { path, result, info } => {
                 if let Some((done, _)) = &mut self.fetching {
                     *done += 1;
@@ -1154,7 +1219,7 @@ impl App {
                             format!("pushed {branch} → {target}"),
                             LogKind::Success,
                         );
-                        PushState::Pushed
+                        PushState::Done
                     }
                     Err(e) => {
                         self.log_now(&name, format!("push failed: {e}"), LogKind::Error);
@@ -1206,6 +1271,7 @@ impl App {
             | Action::ModalClose
             | Action::AskPush
             | Action::AskDeleteMerged
+            | Action::AskDiscard
             | Action::StartCommit => {}
             Action::Back
             | Action::NextPanel
@@ -1283,6 +1349,7 @@ impl App {
             Action::ToggleStage => self.ask_toggle_stage(),
             Action::AskPush => self.ask_push(),
             Action::AskDeleteMerged => self.ask_delete_merged(),
+            Action::AskDiscard => self.ask_discard(),
             Action::StartCommit => self.start_commit(),
             _ => return false,
         }
@@ -1445,6 +1512,7 @@ impl App {
                 branch: r.branch.clone(),
                 upstream: r.upstream.clone(),
                 ahead: r.ahead,
+                behind: r.behind,
                 dirty: r.modified + r.untracked + r.conflicted > 0,
                 // upstream 있는 것만 기본 선택 (SPEC 5장)
                 checked: r.upstream.is_some(),
@@ -1456,9 +1524,94 @@ impl App {
             return;
         }
         self.push_modal = Some(PushModal {
+            kind: ModalKind::Push,
             rows,
             sel: 0,
             started: false,
+        });
+    }
+
+    /// `F` 일괄 pull 팝업 (SPEC 5장). 대상: upstream 있고 behind > 0 (마지막 fetch 기준).
+    fn open_pull_modal(&mut self) {
+        let mut candidates: Vec<&RepoInfo> = self
+            .repos
+            .iter()
+            .filter(|r| r.error.is_none() && !r.detached && r.upstream.is_some() && r.behind > 0)
+            .collect();
+        // fast-forward 되는 것 먼저, 그 안에선 최근 활동 순
+        candidates.sort_by_key(|r| (r.ahead > 0, std::cmp::Reverse(r.last_activity)));
+        let rows: Vec<PushRow> = candidates
+            .into_iter()
+            .map(|r| PushRow {
+                path: r.path.clone(),
+                name: r.name.clone(),
+                branch: r.branch.clone(),
+                upstream: r.upstream.clone(),
+                ahead: r.ahead,
+                behind: r.behind,
+                dirty: r.modified + r.untracked + r.conflicted > 0,
+                // 갈라진 저장소는 --ff-only 로 안 되니 기본 해제
+                checked: r.ahead == 0,
+                state: PushState::Idle,
+            })
+            .collect();
+        if rows.is_empty() {
+            self.log_now(
+                "pull",
+                "nothing to pull — press f to fetch first".into(),
+                LogKind::Info,
+            );
+            return;
+        }
+        self.push_modal = Some(PushModal {
+            kind: ModalKind::Pull,
+            rows,
+            sel: 0,
+            started: false,
+        });
+    }
+
+    /// `x` 선택한 unstaged 파일 변경 버리기 확인 팝업 (Unstaged 패널에서만)
+    fn ask_discard(&mut self) {
+        let Some(d) = &self.detail else { return };
+        if d.tab != DetailTab::Changes || d.focus != Panel::Unstaged {
+            return;
+        }
+        let repo = d.path.clone();
+        let Some((file, false)) = self.current_file() else {
+            return;
+        };
+        let r = self.detail_repo().expect("current_file implies repo");
+        let name = r.name.clone();
+        if file.code == "U" {
+            let msg = format!("{} has conflicts — resolve them in lazygit", file.path);
+            self.log_now(&name, msg, LogKind::Info);
+            return;
+        }
+        let untracked = file.code == "??";
+        let has_staged = r.staged.iter().any(|s| s.path == file.path);
+        let mut lines = vec![if untracked {
+            format!("{}   untracked — it will be removed", file.path)
+        } else {
+            match (file.additions, file.deletions) {
+                (Some(a), Some(d)) => format!("{}   +{a} −{d} will be discarded", file.path),
+                _ => format!("{}   changes will be discarded", file.path),
+            }
+        }];
+        lines.push("The current file goes to the Trash — restore it from there.".into());
+        if has_staged {
+            lines.push("Staged changes are kept.".into());
+        }
+        self.confirm = Some(Confirm {
+            title: "Discard changes".into(),
+            lines,
+            verb: "Discard".into(),
+            danger: true,
+            job: Job::Discard {
+                repo,
+                file: file.path.clone(),
+                untracked,
+            },
         });
     }
 
@@ -1487,11 +1640,14 @@ impl App {
                 } else if !m.started && m.checked_count() > 0 {
                     m.started = true;
                     for r in m.rows.iter_mut().filter(|r| r.checked) {
-                        r.state = PushState::Pushing;
-                        self.jobs.push(Job::Push {
-                            repo: r.path.clone(),
-                            branch: r.branch.clone(),
-                            has_upstream: r.upstream.is_some(),
+                        r.state = PushState::Running;
+                        self.jobs.push(match m.kind {
+                            ModalKind::Push => Job::Push {
+                                repo: r.path.clone(),
+                                branch: r.branch.clone(),
+                                has_upstream: r.upstream.is_some(),
+                            },
+                            ModalKind::Pull => Job::Pull(r.path.clone()),
                         });
                     }
                 }
@@ -1844,6 +2000,112 @@ mod tests {
         app.update(Action::ConfirmNo);
         assert!(app.confirm.is_none());
         assert!(app.jobs.is_empty());
+    }
+
+    #[test]
+    fn discard_asks_only_in_unstaged_panel() {
+        let mut app = demo::app();
+        app.update(Action::OpenDetail); // keybar: unstaged src/vault.rs +4 -1, ... notes.md
+        app.jobs.clear();
+        app.update(Action::AskDiscard);
+        let c = app.confirm.clone().expect("confirm for tracked file");
+        assert_eq!(c.verb, "Discard");
+        assert!(c.danger);
+        assert!(c.lines[0].contains("src/vault.rs") && c.lines[0].contains("+4 −1"));
+        assert!(
+            matches!(&c.job, Job::Discard { file, untracked: false, .. } if file == "src/vault.rs")
+        );
+        app.update(Action::ConfirmNo);
+
+        // 맨 아래 untracked 파일
+        app.update(Action::MoveBottom);
+        app.update(Action::AskDiscard);
+        let c = app.confirm.clone().unwrap();
+        assert!(
+            matches!(
+                &c.job,
+                Job::Discard {
+                    untracked: true,
+                    ..
+                }
+            ),
+            "{c:?}"
+        );
+        assert!(c.lines[0].contains("untracked"));
+        app.update(Action::ConfirmYes);
+        assert!(app.jobs.iter().any(|j| matches!(j, Job::Discard { .. })));
+
+        // Staged 패널에서는 아무것도 안 함
+        app.jobs.clear();
+        app.update(Action::NextPanel);
+        app.update(Action::AskDiscard);
+        assert!(app.confirm.is_none());
+    }
+
+    #[test]
+    fn discard_done_logs() {
+        let mut app = demo::app();
+        app.update(Action::DiscardDone {
+            repo: "/x/keybar".into(),
+            file: "a.txt".into(),
+            result: Ok(()),
+        });
+        app.update(Action::DiscardDone {
+            repo: "/x/keybar".into(),
+            file: "b.txt".into(),
+            result: Err("b.txt has no unstaged changes".into()),
+        });
+        assert_eq!(app.log[1].message, "discarded a.txt (moved to Trash)");
+        assert_eq!(app.log[1].kind, LogKind::Success);
+        assert_eq!(app.log[0].kind, LogKind::Error);
+    }
+
+    #[test]
+    fn pull_modal_targets_behind_repos() {
+        let mut app = App::new();
+        app.clock = "12:00:00".into();
+        let mut diverged = *ok_info("/c", 2);
+        diverged.ahead = 1;
+        let mut no_up = *ok_info("/d", 4);
+        no_up.upstream = None;
+        app.repos = vec![*ok_info("/a", 0), *ok_info("/b", 3), diverged, no_up];
+        app.update(Action::OpenPullModal);
+        let m = app.push_modal.clone().unwrap();
+        assert_eq!(m.kind, ModalKind::Pull);
+        let rows: Vec<(&str, bool)> = m
+            .rows
+            .iter()
+            .map(|r| (r.path.to_str().unwrap(), r.checked))
+            .collect();
+        assert_eq!(rows, [("/b", true), ("/c", false)]);
+        app.jobs.clear();
+        app.update(Action::ModalSubmit);
+        assert!(app.jobs.contains(&Job::Pull("/b".into())));
+        assert!(!app.jobs.contains(&Job::Pull("/c".into())));
+        app.update(Action::PullDone {
+            repo: "/b".into(),
+            result: Ok(()),
+            info: ok_info("/b", 0),
+        });
+        assert_eq!(
+            app.push_modal.as_ref().unwrap().rows[0].state,
+            PushState::Done
+        );
+        assert_eq!(app.log[0].message, "pulled 3 commits from origin/main");
+        assert_eq!(app.repos[1].behind, 0);
+        assert!(app.push_modal.as_ref().unwrap().finished());
+    }
+
+    #[test]
+    fn pull_modal_empty_logs_hint() {
+        let mut app = App::new();
+        app.repos = vec![*ok_info("/a", 0)];
+        app.update(Action::OpenPullModal);
+        assert!(app.push_modal.is_none());
+        assert_eq!(
+            app.log[0].message,
+            "nothing to pull — press f to fetch first"
+        );
     }
 
     #[test]

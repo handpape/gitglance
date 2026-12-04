@@ -2,6 +2,7 @@
 
 mod action;
 mod app;
+mod check;
 mod config;
 mod demo;
 mod git_cli;
@@ -55,8 +56,12 @@ struct Cli {
     #[arg(long)]
     demo: bool,
     /// Print scan results as JSON and exit
-    #[arg(long)]
+    #[arg(long, conflicts_with = "check")]
     json: bool,
+    /// List repos that need attention (dirty, unpushed, conflict, error) and exit.
+    /// Exit code 2 if there are any, 0 if all clean
+    #[arg(long, conflicts_with = "demo")]
+    check: bool,
     /// Config file path
     #[arg(long)]
     config: Option<PathBuf>,
@@ -67,6 +72,9 @@ fn main() -> Result<()> {
     if cli.json {
         // 에러면 anyhow 가 메시지를 찍고 종료 코드 1.
         return run_json(&cli);
+    }
+    if cli.check {
+        return run_check(&cli);
     }
     let (mut app, scanner, live, editor) = if cli.demo {
         (demo::app(), demo::scanner(), false, String::new())
@@ -92,6 +100,21 @@ fn run_json(cli: &Cli) -> Result<()> {
     let paths = scan::discover(&roots, &opts)?;
     let repos = scan::scan_all(&paths);
     println!("{}", serde_json::to_string_pretty(&repos)?);
+    Ok(())
+}
+
+/// `--check`: 손봐야 할 저장소만 출력. 있으면 종료 코드 2 (치명적 오류 1 과 구분).
+fn run_check(cli: &Cli) -> Result<()> {
+    let (_, roots, opts) = load_scan_settings(cli)?;
+    let paths = scan::discover(&roots, &opts)?;
+    let repos = scan::scan_all(&paths);
+    let (out, attention) = check::report(&repos);
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(out.as_bytes())?;
+    stdout.flush()?;
+    if attention {
+        std::process::exit(2);
+    }
     Ok(())
 }
 
@@ -179,6 +202,11 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner, String)> {
         stash_diff: Arc::new(|repo: &Path, index: usize| {
             scan::detail::stash_diff(repo, index).map_err(|e| e.to_string())
         }),
+        discard: Arc::new(|repo: &Path, file: &str, untracked: bool| {
+            scan::detail::discard(repo, file, untracked, &scan::detail::move_to_trash)
+                .map_err(|e| format!("{e:#}"))
+        }),
+        pull: Arc::new(|repo: &Path| git_result(git_cli::pull(repo))),
     };
     Ok((app, scanner, config.editor.clone()))
 }

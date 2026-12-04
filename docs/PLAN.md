@@ -61,6 +61,15 @@
 - [x] Branches / Commits / Stash 탭 완성
 - [ ] Homebrew tap 배포
 
+## 7단계 — 변경 버리기 · 일괄 pull · --check
+- [x] `x` (상세 Unstaged) 선택 파일 변경 버리기: 확인 팝업 → 휴지통으로 옮기고 추적 파일은 index 에서 되살림, 실행 직전 상태 재확인
+- [x] `F` 일괄 pull 팝업 (`git pull --ff-only --no-rebase`), 진행 표시, Log
+- [x] `--check`: 손봐야 할 저장소 목록 + 종료 코드 2
+- [x] 테스트: 임시 저장소에서 discard(수정·삭제·untracked 파일·폴더·staged 유지·상태 바뀐 경우 거부), 로컬 bare 원격으로 ff pull 성공·갈라짐 실패, `--check` 출력·종료 코드
+- [x] 도움말·README·DESIGN 키 목록 갱신
+
+완료 조건: 임시 저장소에서 실제 TUI 로 `x` 가 파일을 휴지통으로 보내고 되살림, `F` 가 뒤처진 저장소를 fast-forward, `--check` 종료 코드가 상태대로.
+
 ## 결정 기록
 - (예) 2026-12-xx: diff 줄 수는 선택 저장소만 계산 — 30개 전체 계산 시 2.3초 걸려서.
 - 2026-12-04: 폴더가 이미 있어서 `cargo new` 대신 `cargo init` 사용 (git 저장소도 같이 만들어짐). edition 은 기본값 2024 대신 CLAUDE.md 대로 2021.
@@ -126,3 +135,6 @@
 - 2026-12-04: (6단계) Homebrew: 공개 저장소 `handpape/gitglance` + tap `handpape/homebrew-tap`, MIT. formula 원본은 `packaging/homebrew-tap/`, 릴리스는 `packaging/release.sh` (태그 push → sha256 → tap 갱신). 소스에서 빌드하는 formula 라 서명·Intel/Apple Silicon 문제 없음.
 - 2026-12-04: (배포) formula 를 소스 빌드에서 미리 빌드한 실행 파일 방식으로 바꿈 — 소스 빌드는 사용자 Mac 에 Rust·LLVM 등 600MB 넘게 받고 컴파일까지 해서. 태그 push 시 `.github/workflows/release.yml` 이 Apple Silicon 러너에서 arm64·x86_64 를 빌드해 릴리스에 올리고, `release.sh` 가 그 sha256 으로 tap 을 갱신. 릴리스 빌드는 `strip = true`.
 - 2026-12-04: (배포) v0.1.1 을 미리 빌드한 실행 파일로 릴리스 (arm64·x86_64 각 1.8MB). 첫 태그 push 가 workflow 를 깨우지 못해 수동 실행으로 빌드 — `release.sh` 가 이 경우 자동으로 수동 실행하도록 고침. 이 Mac 에서 `brew upgrade` 로 의존성 없이 1초 설치, `brew test` 통과. Intel Mac 실제 설치는 확인 못 함 (CI 에서 x86_64 실행 파일 형식만 확인).
+- 2026-12-04: (7단계) `x` 는 지우지 않고 휴지통으로: 지금 파일을 휴지통으로 옮긴 뒤 추적 파일이면 git2 `checkout_index`(force, 그 경로만)로 index 내용을 되살림 → staged 부분 유지, 지워진 파일은 휴지통 없이 되살리기만. 휴지통은 `trash` 크레이트의 NSFileManager 방식 (Finder 방식은 자동화 권한 팝업이 떠서) — 대신 Finder "되돌리기"는 안 되고 휴지통에서 끌어내야 함. 실행 직전 git2 status 로 그 경로가 같은 상태인지 다시 확인, untracked 폴더 안에 추적·staged 파일이 섞이면 거부. 테스트는 실제 휴지통 대신 임시 폴더로 옮기는 함수를 주입.
+- 2026-12-04: (7단계) 일괄 pull 은 화면 3 팝업을 `ModalKind::{Push, Pull}` 로 같이 씀 (`PushState` 는 `Running`/`Done` 으로 이름만 바꿈). 키는 `F` (fetch `f` 의 짝, fast-forward). 사용자의 `pull.rebase=true` 에 끌려가지 않게 `--no-rebase` 를 같이 줌.
+- 2026-12-04: (7단계) `--check` 종료 코드: 손봐야 할 저장소가 있으면 **2** — 기존 SPEC 의 치명적 오류 1 과 구분하려고. scan error 저장소도 확인할 수 없으니 대상에 넣음. 출력 로직은 `src/check.rs` (구조표에 없던 파일 추가). `--json`·`--demo` 와 같이 못 씀.
