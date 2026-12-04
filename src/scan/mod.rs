@@ -8,6 +8,8 @@ pub mod status;
 mod tests;
 
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
     sync::Mutex,
@@ -18,6 +20,9 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 
 use crate::config::expand_tilde_str;
 use repo::RepoInfo;
+
+/// 폴더마다 둘 수 있는 제외 목록 파일 이름. 그 폴더 기준 상대 경로(glob 허용)를 한 줄에 하나씩.
+pub const IGNORE_FILE: &str = ".gitglance-ignore";
 
 /// 항상 건너뛰는 폴더 이름.
 pub const SKIP_DIRS: &[&str] = &["node_modules", "target", ".venv", "build", "dist"];
@@ -68,7 +73,67 @@ fn is_ignored(path: &Path, ignore: &GlobSet) -> bool {
     ignore.is_match(path) || ignore.is_match(format!("{}/", path.display()))
 }
 
+/// `dir/.gitglance-ignore` 를 읽어 GlobSet 으로. 파일이 없거나 패턴이 하나도 없으면 None.
+/// - 빈 줄과 `#` 로 시작하는 줄은 무시한다.
+/// - 앞의 `/`·`./` 와 뒤의 `/` 는 떼고, `dir` 기준 상대 경로로 맞춘다.
+/// - `*` 는 `/` 를 넘지 않는다 (`**` 로 여러 단계).
+/// - 잘못된 패턴 줄은 조용히 건너뛴다 (스캔 전체를 막지 않도록).
+fn load_ignore_file(dir: &Path) -> Option<GlobSet> {
+    let text = std::fs::read_to_string(dir.join(IGNORE_FILE)).ok()?;
+    let mut b = GlobSetBuilder::new();
+    let mut any = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let pat = line
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .trim_end_matches('/');
+        if pat.is_empty() {
+            continue;
+        }
+        if let Ok(g) = globset::GlobBuilder::new(pat)
+            .literal_separator(true)
+            .build()
+        {
+            b.add(g);
+            any = true;
+        }
+    }
+    if any {
+        b.build().ok()
+    } else {
+        None
+    }
+}
+
+/// `path` 위쪽 폴더들(루트까지)의 `.gitglance-ignore` 중 하나라도 `path` 를 가리키는지.
+fn is_ignored_by_file(
+    path: &Path,
+    root: &Path,
+    cache: &RefCell<HashMap<PathBuf, Option<GlobSet>>>,
+) -> bool {
+    let mut cache = cache.borrow_mut();
+    for dir in path.ancestors().skip(1) {
+        let set = cache
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| load_ignore_file(dir));
+        if let (Some(set), Ok(rel)) = (set.as_ref(), path.strip_prefix(dir)) {
+            if set.is_match(rel) {
+                return true;
+            }
+        }
+        if dir == root {
+            break;
+        }
+    }
+    false
+}
+
 fn walk(root: &Path, max_depth: usize, ignore: &GlobSet, found: &mut Vec<PathBuf>) {
+    let file_ignores: RefCell<HashMap<PathBuf, Option<GlobSet>>> = RefCell::default();
     let mut it = walkdir::WalkDir::new(root)
         .max_depth(max_depth)
         .sort_by_file_name()
@@ -81,6 +146,9 @@ fn walk(root: &Path, max_depth: usize, ignore: &GlobSet, found: &mut Vec<PathBuf
             if e.depth() > 0 {
                 let name = e.file_name().to_string_lossy();
                 if name == ".git" || SKIP_DIRS.contains(&name.as_ref()) {
+                    return false;
+                }
+                if is_ignored_by_file(e.path(), root, &file_ignores) {
                     return false;
                 }
             }

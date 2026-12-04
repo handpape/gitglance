@@ -384,6 +384,28 @@ fn discover_rules() {
 }
 
 #[test]
+fn gitglance_ignore_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    repo_with_commit(&root.join("keep"));
+    repo_with_commit(&root.join("old")); // 저장소 자체를 제외
+    repo_with_commit(&root.join("vendor/a/r")); // 폴더째 제외
+    repo_with_commit(&root.join("tmp-1")); // glob
+    repo_with_commit(&root.join("group/x"));
+    repo_with_commit(&root.join("group/y")); // 하위 폴더의 ignore 파일
+    repo_with_commit(&root.join("deep/z/old")); // `old` 는 루트 기준이라 여기는 안 걸림
+    fs::write(
+        root.join(super::IGNORE_FILE),
+        "# comment\n\n/old\nvendor/\ntmp-*\n[bad\n",
+    )
+    .unwrap();
+    fs::write(root.join("group").join(super::IGNORE_FILE), "y\n").unwrap();
+
+    let found = discover(&[root.to_path_buf()], &opts(3)).unwrap();
+    assert_eq!(names(root, &found), vec!["deep/z/old", "group/x", "keep"]);
+}
+
+#[test]
 fn root_that_is_a_repo_and_duplicates() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("r");
