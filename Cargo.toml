@@ -1,6 +1,12 @@
 [package]
 name = "gitglance"
 version = "0.1.0"
+description = "Terminal dashboard for uncommitted and unpushed work across many git repos"
+license = "MIT"
+repository = "https://github.com/handpape/gitglance"
+readme = "README.md"
+keywords = ["git", "tui", "dashboard"]
+categories = ["command-line-utilities", "development-tools"]
 edition = "2021"
 
 [dependencies]

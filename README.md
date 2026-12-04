@@ -8,10 +8,22 @@
 ## 설치
 
 ```bash
-cargo install --path .
+brew tap handpape/tap
+brew install gitglance
 ```
 
-Rust stable 이 필요합니다. `lazygit` 연동(`g`)을 쓰려면 `brew install lazygit`.
+업데이트는 `brew upgrade gitglance`. 소스에서 직접 설치하려면 (Rust stable 필요):
+
+```bash
+cargo install --git https://github.com/handpape/gitglance
+```
+
+`lazygit` 연동(`g`)을 쓰려면 `brew install lazygit`.
+
+## 릴리스 (관리자용)
+
+`Cargo.toml` 의 `version` 을 올려 커밋한 뒤 `packaging/release.sh <homebrew-tap clone 경로>` —
+태그 push, 소스 tarball sha256 계산, tap formula 갱신·push 까지 한다.
 
 ## 사용
 
@@ -77,3 +89,7 @@ default_sort = "activity"    # activity | status | name
 
 push·브랜치 삭제 같은 쓰기 작업은 모두 확인 팝업을 거치고, 실패하면 Log 창에 이유가 남습니다.
 fetch·push 는 `git` 명령을 그대로 실행하므로 SSH 키·credential helper 설정을 그대로 씁니다.
+
+## 라이선스
+
+MIT — [LICENSE](LICENSE)

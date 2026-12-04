@@ -123,3 +123,4 @@
 - 2026-12-04: (6단계) 완료 확인: TUI 실행 중 밖에서 파일을 고치자 0.43초 만에 그 행이 `✎ dirty` 로 바뀜.
 - 2026-12-04: (6단계) Homebrew tap 공개는 아직 — GitHub 원격·라이선스가 정해지면 `packaging/homebrew/README.md` 순서대로.
 - 2026-12-04: 배포용으로 `git2` 에 `vendored-libgit2` 기능을 켬 — 끄면 실행 파일이 Homebrew 의 `libgit2.dylib` 에 묶여서 libgit2 가 없는 Mac 에선 실행이 안 됨. 이제 macOS 기본 라이브러리만 사용 (otool -L 로 확인).
+- 2026-12-04: (6단계) Homebrew: 공개 저장소 `handpape/gitglance` + tap `handpape/homebrew-tap`, MIT. formula 원본은 `packaging/homebrew-tap/`, 릴리스는 `packaging/release.sh` (태그 push → sha256 → tap 갱신). 소스에서 빌드하는 formula 라 서명·Intel/Apple Silicon 문제 없음.
