@@ -22,13 +22,13 @@
 완료 조건: `cargo run -- --demo`가 시안 1번과 같은 구성·색으로 보인다. 스냅샷 승인됨.
 
 ## 2단계 — 실제 저장소 스캔
-- [ ] `config.rs`: 기본값 + toml 로드, `~` 확장
-- [ ] `scan/mod.rs`: 루트 탐색 (깊이, 제외 폴더, 저장소 안으로 안 내려감)
-- [ ] `scan/repo.rs`: git2로 RepoInfo 수집 (diff 줄 수·activity_14d는 제외해도 됨)
+- [x] `config.rs`: 기본값 + toml 로드, `~` 확장
+- [x] `scan/mod.rs`: 루트 탐색 (깊이, 제외 폴더, 저장소 안으로 안 내려감)
+- [x] `scan/repo.rs`: git2로 RepoInfo 수집 (diff 줄 수·activity_14d는 제외해도 됨)
 - [ ] `worker.rs`: 병렬 스캔, 결과를 채널로 하나씩 → 화면에 점진 표시, `scanning… n/N`
 - [ ] `r` 재스캔, `refresh_seconds` 주기 재스캔
-- [ ] `--json` 출력
-- [ ] 통합 테스트 (`tempfile`로 저장소 만들기): clean / 수정 파일 / untracked / bare 원격에 push 후 ahead·behind / upstream 없는 브랜치 / stash / 원격 없음
+- [x] `--json` 출력
+- [x] 통합 테스트 (`tempfile`로 저장소 만들기): clean / 수정 파일 / untracked / bare 원격에 push 후 ahead·behind / upstream 없는 브랜치 / stash / 원격 없음
 
 완료 조건: `cargo run -- ~/dev`가 실제 저장소를 1초 안팎으로 채운다. 저장소 하나가 깨져 있어도 그 행만 `! error`.
 
@@ -68,3 +68,12 @@
 - 2026-12-04: 패닉 복구 확인용으로 디버그 빌드에서만 `GITGLANCE_DEBUG_PANIC=1` 이면 첫 화면 뒤 일부러 패닉. 릴리스 빌드에선 무시됨.
 - 2026-12-04: `ui/theme.rs` 에 임시 `#![allow(dead_code)]` — 1단계에서 팔레트를 다 쓰면 지운다.
 - 2026-12-04: SPEC/DESIGN/PLAN.md 를 루트에서 CLAUDE.md 가 가리키는 `docs/` 로 옮김.
+- 2026-12-04: (2단계) 탐색은 `walkdir` + `globset`. `ignore` glob 은 절대 경로에 맞추고, `**/archive/**` 가 폴더 자체도 거르도록 끝에 `/` 붙인 경로로도 맞춘다. 루트 자체는 이름(build 등)으로 거르지 않는다.
+- 2026-12-04: (2단계) 바이너리 전용 크레이트라 `tests/` 대신 `src/scan/tests.rs` 모듈 테스트로 통합 테스트를 둠 (lib 분리는 안 함).
+- 2026-12-04: (2단계) untracked 는 `git status` 처럼 untracked 폴더를 하나로 센다 (재귀 안 함 — 큰 폴더에서 느려서). rename 탐지도 끔 → 이름 바꾼 파일은 D + A 로 셈 (`git status` 보다 수가 약간 많을 수 있음).
+- 2026-12-04: (2단계) 충돌 파일은 `modified` 에 안 넣고 `conflicted` 로만 센다. 상세 목록에선 충돌은 `U`, untracked 는 `??` 로 `unstaged` 에 넣는다.
+- 2026-12-04: (2단계) `last_activity` 의 파일 mtime 은 작업 트리 전체가 아니라 변경·untracked 파일만 본다 (전체 순회는 비쌈). 커밋 없는 저장소는 mtime 만.
+- 2026-12-04: (2단계) upstream 없는 브랜치의 `unpushed_commits` 는 어느 `refs/remotes/*` 에도 없는 커밋 (원격이 있고 detached 가 아닐 때만). 원격 없으면 빈 목록.
+- 2026-12-04: (2단계) bare 저장소는 작업 트리가 없으니 파일 상태는 건너뛰고 브랜치·커밋만 읽는다.
+- 2026-12-04: (2단계) 설정은 `deny_unknown_fields` (오타를 에러로). `--config PATH` 파일이 없으면 에러, 기본 경로에 없으면 기본값. `editor` 기본값은 예시대로 `code {path}`. 정렬 enum 은 `config::SortKey`.
+- 2026-12-04: (2단계) `scan_all` 은 `available_parallelism` 개 스레드 + 작업 인덱스(atomic), 저장소별 `catch_unwind` 로 패닉도 그 항목만 error. 실측: `~/devbox` 62개 저장소 릴리스 빌드 0.65초 (디스크 캐시 없는 첫 실행 2.4초).

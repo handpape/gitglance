@@ -40,7 +40,11 @@ struct Cli {
 }
 
 fn main() -> Result<()> {
-    let _cli = Cli::parse();
+    let cli = Cli::parse();
+    if cli.json {
+        // 에러면 anyhow 가 메시지를 찍고 종료 코드 1.
+        return run_json(&cli);
+    }
 
     // ratatui::init 은 raw mode + alternate screen 을 켜고, 패닉 시 터미널을 복구하는 훅을 설치한다.
     let mut terminal = ratatui::init();
@@ -48,6 +52,20 @@ fn main() -> Result<()> {
     // 에러로 빠져나와도 반드시 복구.
     ratatui::restore();
     result
+}
+
+/// `--json`: TUI 없이 스캔 결과를 출력하고 끝낸다.
+fn run_json(cli: &Cli) -> Result<()> {
+    let config = config::Config::load(cli.config.as_deref())?;
+    let roots = config.resolve_roots(&cli.roots);
+    let opts = scan::DiscoverOptions {
+        max_depth: cli.depth.unwrap_or(config.max_depth),
+        ignore: config.ignore.clone(),
+    };
+    let paths = scan::discover(&roots, &opts)?;
+    let repos = scan::scan_all(&paths);
+    println!("{}", serde_json::to_string_pretty(&repos)?);
+    Ok(())
 }
 
 fn run(terminal: &mut DefaultTerminal) -> Result<()> {
