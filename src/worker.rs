@@ -39,10 +39,6 @@ pub type FetchFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
 pub type PushFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
 /// (저장소, 브랜치) → `git branch -d`
 pub type DeleteBranchFn = dyn Fn(&Path, &str) -> Result<(), String> + Send + Sync;
-/// (저장소, 파일, untracked 인지) → 변경 버리기
-pub type DiscardFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
-/// 저장소 하나 `git pull --ff-only`
-pub type PullFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
 
 /// (저장소, 메시지) → 새 커밋 해시
 pub type CommitFn = dyn Fn(&Path, &str) -> Result<String, String> + Send + Sync;
@@ -70,8 +66,6 @@ pub struct Scanner {
     pub history: Arc<HistoryFn>,
     pub stash_list: Arc<StashListFn>,
     pub stash_diff: Arc<StashDiffFn>,
-    pub discard: Arc<DiscardFn>,
-    pub pull: Arc<PullFn>,
 }
 
 /// 쓰기 작업 뒤 행을 새로 읽는다: 상세 정보까지 되면 그걸로, 아니면 기본 수집.
@@ -183,24 +177,6 @@ pub fn spawn_job(job: Job, scanner: Scanner, tx: Sender<Action>) -> thread::Join
             }
             Job::RefreshRepo(repo) => {
                 let _ = tx.send(Action::RepoRefreshed(Box::new((scanner.collect)(&repo))));
-            }
-            Job::Discard {
-                repo,
-                file,
-                untracked,
-            } => {
-                let result = (scanner.discard)(&repo, &file, untracked);
-                let _ = tx.send(Action::DiscardDone {
-                    repo: repo.clone(),
-                    file,
-                    result,
-                });
-                let _ = tx.send(load(repo));
-            }
-            Job::Pull(repo) => {
-                let result = (scanner.pull)(&repo);
-                let info = reread(&scanner, &repo);
-                let _ = tx.send(Action::PullDone { repo, result, info });
             }
             Job::ToggleStage { repo, file, staged } => {
                 if let Err(message) = (scanner.toggle)(&repo, &file, staged) {

@@ -163,16 +163,6 @@ pub fn push(repo: &Path, branch: &str, has_upstream: bool) -> anyhow::Result<Git
     }
 }
 
-/// `git pull --ff-only --no-rebase --quiet` — 병합·rebase 는 하지 않는다 (사용자의 `pull.rebase`
-/// 설정과 상관없이). fast-forward 가 안 되면 실패.
-pub fn pull(repo: &Path) -> anyhow::Result<GitOutput> {
-    run_git(
-        repo,
-        &["pull", "--ff-only", "--no-rebase", "--quiet"],
-        GIT_TIMEOUT,
-    )
-}
-
 /// `git branch -d <name>` (병합 안 된 브랜치는 git 이 거부 — -D 는 쓰지 않는다)
 pub fn delete_branch(repo: &Path, name: &str) -> anyhow::Result<GitOutput> {
     run_git(repo, &["branch", "-d", "--", name], GIT_TIMEOUT)

@@ -179,11 +179,6 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner, String)> {
         stash_diff: Arc::new(|repo: &Path, index: usize| {
             scan::detail::stash_diff(repo, index).map_err(|e| e.to_string())
         }),
-        discard: Arc::new(|repo: &Path, file: &str, untracked: bool| {
-            scan::detail::discard(repo, file, untracked, &scan::detail::move_to_trash)
-                .map_err(|e| format!("{e:#}"))
-        }),
-        pull: Arc::new(|repo: &Path| git_result(git_cli::pull(repo))),
     };
     Ok((app, scanner, config.editor.clone()))
 }

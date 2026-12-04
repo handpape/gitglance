@@ -186,22 +186,6 @@ pub enum Action {
     RepoChanged(PathBuf),
     /// 감시로 다시 읽은 저장소 하나
     RepoRefreshed(Box<RepoInfo>),
-
-    // ── 7단계: 변경 버리기·일괄 pull ──
-    /// `x` (상세 Unstaged) 선택 파일 변경 버리기 확인
-    AskDiscard,
-    DiscardDone {
-        repo: PathBuf,
-        file: String,
-        result: Result<(), String>,
-    },
-    /// `F` 일괄 pull 팝업
-    OpenPullModal,
-    PullDone {
-        repo: PathBuf,
-        result: Result<(), String>,
-        info: Box<RepoInfo>,
-    },
 }
 
 impl Action {
@@ -272,7 +256,6 @@ impl Action {
                 KeyCode::Char('y') => Some(Action::CopyPath),
                 KeyCode::Char('?') => Some(Action::ShowHelp),
                 KeyCode::Char('c') => Some(Action::StartCommit),
-                KeyCode::Char('x') => Some(Action::AskDiscard),
                 _ => None,
             },
             KeyContext::Dashboard => match key.code {
@@ -292,7 +275,6 @@ impl Action {
                 KeyCode::Enter => Some(Action::OpenDetail),
                 KeyCode::Char('f') => Some(Action::FetchAll),
                 KeyCode::Char('P') => Some(Action::OpenPushModal),
-                KeyCode::Char('F') => Some(Action::OpenPullModal),
                 KeyCode::Char('z') => Some(Action::ViewStash),
                 KeyCode::Char('o') => Some(Action::OpenEditor),
                 KeyCode::Char('t') => Some(Action::OpenShell),

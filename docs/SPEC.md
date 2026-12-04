@@ -95,8 +95,6 @@ diff 줄 수(+/-)와 `activity_14d`는 비싸므로 **상세 화면을 열 때 �
 | 병합된 브랜치 삭제 `d` (상세) | 현재 브랜치에 병합된 로컬 브랜치 목록 확인 팝업 → `git branch -d`. `main`/`master`/현재 브랜치는 제외 |
 | stage/unstage `space` (상세) | 선택 파일 stage 토글 (git2 index) |
 | commit `c` (상세) | 한 줄 메시지 입력 팝업 → 커밋. 이후 단계 |
-| 변경 버리기 `x` (상세, Unstaged 패널) | 선택한 unstaged 파일의 변경을 버린다. 확인 팝업(파일·사라질 줄 수) → 지금 파일을 **macOS 휴지통으로 옮긴 뒤**, 추적 중인 파일이면 index 내용으로 되살린다 (staged 부분은 그대로). untracked 파일·폴더는 휴지통으로 옮기기만. 충돌 파일(`U`)은 거부(lazygit 으로). 실행 직전에 그 경로가 여전히 같은 상태(unstaged 변경 / untracked)인지 다시 확인하고 아니면 거부. 한 번에 파일 하나만 |
-| 일괄 pull `F` | 뒤처진 저장소 팝업 (화면 3과 같은 모양). 대상: upstream 이 있고 behind > 0 인 저장소 (마지막 fetch 기준). 기본 선택: ahead = 0 (fast-forward 가능). 갈라진(ahead > 0) 저장소는 기본 해제. `git pull --ff-only --no-rebase --quiet` — 병합·rebase 는 절대 하지 않고, 안 되면 실패로 보고 |
 
 모든 쓰기 작업은:
 - 확인 팝업을 거친다.
@@ -127,13 +125,12 @@ default_sort = "activity"   # activity | status | name
 ## 7. CLI
 
 ```
-gitglance [ROOTS...] [--depth N] [--demo] [--json] [--check] [--config PATH]
+gitglance [ROOTS...] [--depth N] [--demo] [--json] [--config PATH]
 ```
 
 - `--demo`: git을 읽지 않고 DESIGN.md의 예시 데이터 14개로 화면을 띄운다.
 - `--json`: TUI 없이 스캔 결과를 JSON으로 출력하고 종료 (스크립트·디버깅용). 스캔 로직 테스트에도 쓴다.
-- `--check`: TUI 없이 스캔(fetch 없음)해서 손봐야 할 저장소만 한 줄씩 출력하고 종료. 대상 상태: error · conflict · dirty · unpushed (behind·idle·stash 는 제외). 형식 `✎ dirty     keybar   3 modified, 1 untracked   ~/dev/keybar`, 마지막 줄 요약 `2 of 14 repos need attention` (없으면 `all 14 repos clean`). 색 없음. `--json` 과 같이 쓸 수 없음. 셸 프롬프트·cron·종료 전 훅용.
-- 종료 코드: 정상 0, 루트 폴더 없음 등 치명적 오류 1. `--check` 에서 손봐야 할 저장소가 있으면 2.
+- 종료 코드: 정상 0, 루트 폴더 없음 등 치명적 오류 1.
 
 ## 8. 범위 밖 (지금은 하지 않음)
 
