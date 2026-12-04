@@ -62,6 +62,14 @@ cargo clippy -- -D warnings   # 경고 0 유지
 cargo fmt
 ```
 
+## 이 맥에 설치된 gitglance (개발용)
+
+- 셸에서 `gitglance`를 치면 실행되는 바이너리는 `~/.local/bin/gitglance`다 (`~/.local/bin`이 PATH에 있음).
+- `cargo install --path . --root ~/.local`로 설치했다. `~/.cargo/bin`은 이 맥에 없고 PATH에도 없으므로 `--root` 없이 `cargo install`하지 않는다.
+- 복사본이라서 코드를 고쳐도 PATH의 `gitglance`는 자동으로 바뀌지 않는다. 새 버전을 쓰려면 같은 명령을 다시 실행한다 (덮어씀).
+- 지우기: `cargo uninstall gitglance --root ~/.local`
+- 다른 Mac 배포용 Homebrew tap은 따로 있다 (`packaging/`).
+
 ## 작업 규칙
 
 - 한 번에 `docs/PLAN.md`의 한 단계만 구현하고, 그 단계의 완료 조건을 모두 통과시킨 뒤 멈춰서 보고한다.
