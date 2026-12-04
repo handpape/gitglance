@@ -40,7 +40,7 @@
 - [ ] 스냅샷 테스트 (데모 keybar)
 
 ## 4단계 — 네트워크·쓰기 작업
-- [ ] `git_cli.rs`: fetch/push subprocess, 타임아웃(60초), stderr 수집, 환경변수 `GIT_TERMINAL_PROMPT=0` (인증 프롬프트로 멈추지 않게)
+- [x] `git_cli.rs`: fetch/push subprocess, 타임아웃(60초), stderr 수집, 환경변수 `GIT_TERMINAL_PROMPT=0` (인증 프롬프트로 멈추지 않게)
 - [ ] `f` fetch all (동시성 제한), Log 기록, 끝나면 재스캔
 - [ ] 상세 화면 `p` push (확인 팝업)
 - [ ] `P` 일괄 push 팝업 (화면 3), 진행 표시
@@ -86,3 +86,8 @@
 - 2026-12-04: (2단계) 주기 재스캔과 그 에러는 Log 에 남기지 않음 (10초마다 쌓이지 않게). 시작 스캔과 `r` 만 `scan  N repos (0.7s)` 와 저장소별 에러를 기록.
 - 2026-12-04: (2단계) `auto-fetch Nm` 헤더 표시는 fetch 가 구현되는 4단계에서 켠다 (지금은 설정값이 있어도 숨김). 루트가 여러 개면 헤더에 `, ` 로 이어 표시.
 - 2026-12-04: (2단계) 완료 확인: `~/devbox` 62개 저장소 TUI 스캔 0.7초, `.git/HEAD` 를 깨뜨린 임시 저장소는 그 행만 `! error`, 없는 루트는 종료 코드 1.
+- 2026-12-04: (4단계 git_cli) `GitOutput` 에 `code: Option<i32>` 필드 추가 — `error_line` 의 "git exited with <code>" 에 종료 코드가 필요해서 (요청 시그니처에서 유일한 변경).
+- 2026-12-04: (4단계 git_cli) `run_git` 은 `LC_ALL=C` 로 실행 — 사용자 로캘(중국어·한국어 등)이면 git 메시지가 번역돼 `fatal: `/`error: ` 접두어 제거가 안 되고 Log(영어 UI)에 섞여서.
+- 2026-12-04: (4단계 git_cli) git 을 `setsid` 로 새 세션에서 실행 — 제어 터미널이 없어 ssh 가 /dev/tty 로 암호를 묻지 못하고 바로 실패 (TUI 화면을 덮거나 60초 멈추지 않게). 타임아웃 때는 프로세스 그룹 전체(ssh, alias 셸)를 SIGKILL. 이를 위해 `libc` 추가 (이미 간접 의존성).
+- 2026-12-04: (4단계 git_cli) 타임아웃 뒤 출력 읽기 스레드는 최대 0.5초만 기다리고 놓아 줌 (파이프를 쥔 손자 프로세스 때문에 멈추지 않게). `delete_branch` 는 `git branch -d -- <name>`.
+- 2026-12-04: (4단계 git_cli) `fetch_many` 는 `run_many(work, on_done)` 위의 얇은 래퍼 — 동시 실행 수 테스트에서 가짜 작업을 끼우려고. `concurrency` 0 은 1 로 취급.
