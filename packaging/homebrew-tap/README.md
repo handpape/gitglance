@@ -2,6 +2,7 @@
 
 ```bash
 brew tap handpape/tap
+brew trust handpape/tap      # 최근 Homebrew 는 외부 tap 을 신뢰해야 설치된다
 brew install gitglance
 ```
 
