@@ -25,8 +25,8 @@
 - [x] `config.rs`: 기본값 + toml 로드, `~` 확장
 - [x] `scan/mod.rs`: 루트 탐색 (깊이, 제외 폴더, 저장소 안으로 안 내려감)
 - [x] `scan/repo.rs`: git2로 RepoInfo 수집 (diff 줄 수·activity_14d는 제외해도 됨)
-- [ ] `worker.rs`: 병렬 스캔, 결과를 채널로 하나씩 → 화면에 점진 표시, `scanning… n/N`
-- [ ] `r` 재스캔, `refresh_seconds` 주기 재스캔
+- [x] `worker.rs`: 병렬 스캔, 결과를 채널로 하나씩 → 화면에 점진 표시, `scanning… n/N`
+- [x] `r` 재스캔, `refresh_seconds` 주기 재스캔
 - [x] `--json` 출력
 - [x] 통합 테스트 (`tempfile`로 저장소 만들기): clean / 수정 파일 / untracked / bare 원격에 push 후 ahead·behind / upstream 없는 브랜치 / stash / 원격 없음
 
@@ -82,3 +82,7 @@
 - 2026-12-04: (2단계) bare 저장소는 작업 트리가 없으니 파일 상태는 건너뛰고 브랜치·커밋만 읽는다.
 - 2026-12-04: (2단계) 설정은 `deny_unknown_fields` (오타를 에러로). `--config PATH` 파일이 없으면 에러, 기본 경로에 없으면 기본값. `editor` 기본값은 예시대로 `code {path}`. 정렬 enum 은 `config::SortKey`.
 - 2026-12-04: (2단계) `scan_all` 은 `available_parallelism` 개 스레드 + 작업 인덱스(atomic), 저장소별 `catch_unwind` 로 패닉도 그 항목만 error. 실측: `~/devbox` 62개 저장소 릴리스 빌드 0.65초 (디스크 캐시 없는 첫 실행 2.4초).
+- 2026-12-04: (2단계) 스캔 코어는 서브세션 브랜치에서, worker·점진 표시는 메인에서 병렬로 만들고 병합. worker 는 `Scanner { discover, collect }` 클로저를 받아 테스트에서 가짜를 끼울 수 있게 함.
+- 2026-12-04: (2단계) 주기 재스캔과 그 에러는 Log 에 남기지 않음 (10초마다 쌓이지 않게). 시작 스캔과 `r` 만 `scan  N repos (0.7s)` 와 저장소별 에러를 기록.
+- 2026-12-04: (2단계) `auto-fetch Nm` 헤더 표시는 fetch 가 구현되는 4단계에서 켠다 (지금은 설정값이 있어도 숨김). 루트가 여러 개면 헤더에 `, ` 로 이어 표시.
+- 2026-12-04: (2단계) 완료 확인: `~/devbox` 62개 저장소 TUI 스캔 0.7초, `.git/HEAD` 를 깨뜨린 임시 저장소는 그 행만 `! error`, 없는 루트는 종료 코드 1.
