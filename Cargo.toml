@@ -9,7 +9,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.6.10", features = ["derive"] }
 crossterm = "0.29.0"
 dirs = "7.0.0"
-git2 = "0.21.0"
+git2 = { version = "0.21.0", features = ["vendored-libgit2"] }
 globset = "0.4.22"
 libc = "0.2.191"
 notify = "9.0.0"
