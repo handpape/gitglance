@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# gitglance 릴리스: 태그 push → GitHub 소스 tarball 의 sha256 → tap formula 갱신·push.
+# gitglance 릴리스: 태그 push → GitHub Actions 가 실행 파일 빌드·릴리스 업로드 → sha256 → tap formula 갱신·push.
 #   사용: packaging/release.sh <homebrew-tap 로컬 clone 경로>
 #   전제: 이 저장소의 origin 이 github.com/handpape/gitglance, master 가 push 돼 있음.
 #   Cargo.toml 의 version 을 올리고 커밋한 뒤 실행한다.
@@ -11,7 +11,6 @@ cd "$ROOT"
 
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 TAG="v$VERSION"
-URL="https://github.com/handpape/gitglance/archive/refs/tags/$TAG.tar.gz"
 
 [[ -z "$(git status --porcelain)" ]] || { echo "작업 트리에 커밋 안 한 변경이 있음"; exit 1; }
 [[ "$(git rev-parse --abbrev-ref HEAD)" == "master" ]] || { echo "master 에서 실행"; exit 1; }
@@ -27,18 +26,30 @@ echo "== $TAG 태그 push"
 git tag -a "$TAG" -m "gitglance $VERSION"
 git push origin master "$TAG"
 
-echo "== sha256 ($URL)"
-SHA="$(curl -fsSL "$URL" | shasum -a 256 | cut -d' ' -f1)"
-echo "$SHA"
+echo "== 실행 파일 빌드 기다리기 (GitHub Actions: release)"
+RUN_ID=""
+for _ in $(seq 1 30); do
+  RUN_ID="$(gh run list --repo handpape/gitglance --workflow release.yml --branch "$TAG" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
+  [[ -n "$RUN_ID" ]] && break
+  sleep 5
+done
+[[ -n "$RUN_ID" ]] || { echo "release workflow 실행을 찾지 못함"; exit 1; }
+gh run watch "$RUN_ID" --repo handpape/gitglance --exit-status
+
+echo "== sha256"
+TMP="$(mktemp -d)"
+gh release download "$TAG" --repo handpape/gitglance -p '*.sha256' -D "$TMP"
+ARM_SHA="$(cut -d' ' -f1 "$TMP/gitglance-$TAG-aarch64-apple-darwin.tar.gz.sha256")"
+INTEL_SHA="$(cut -d' ' -f1 "$TMP/gitglance-$TAG-x86_64-apple-darwin.tar.gz.sha256")"
+echo "arm64  $ARM_SHA"; echo "x86_64 $INTEL_SHA"
 
 echo "== tap formula 갱신"
 mkdir -p "$TAP_DIR/Formula"
-sed -e "s|/v[0-9][0-9.]*\.tar\.gz|/$TAG.tar.gz|" \
-    -e "s|sha256 \".*\"|sha256 \"$SHA\"|" \
+sed -e "s|__VERSION__|$VERSION|g" -e "s|__ARM_SHA256__|$ARM_SHA|" -e "s|__INTEL_SHA256__|$INTEL_SHA|" \
     packaging/homebrew-tap/Formula/gitglance.rb > "$TAP_DIR/Formula/gitglance.rb"
 cp packaging/homebrew-tap/README.md "$TAP_DIR/README.md"
 git -C "$TAP_DIR" add Formula/gitglance.rb README.md
 git -C "$TAP_DIR" commit -m "gitglance $VERSION"
 git -C "$TAP_DIR" push -u origin HEAD
 
-echo "== 완료. 확인: brew update && brew upgrade gitglance (처음이면 brew tap handpape/tap && brew install gitglance)"
+echo "== 완료. 확인: brew update && brew upgrade gitglance (처음이면 brew tap handpape/tap && brew trust handpape/tap && brew install gitglance)"

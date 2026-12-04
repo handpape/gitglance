@@ -1,18 +1,25 @@
-# handpape/homebrew-tap 의 Formula/gitglance.rb 원본.
-# url 의 버전과 sha256 은 packaging/release.sh 가 릴리스 때 채운다.
+# handpape/homebrew-tap 의 Formula/gitglance.rb 원본 (템플릿).
+# __VERSION__ / __ARM_SHA256__ / __INTEL_SHA256__ 은 packaging/release.sh 가 채운다.
+# 미리 빌드한 실행 파일(GitHub 릴리스, .github/workflows/release.yml)을 받으므로 Rust 빌드가 없다.
 class Gitglance < Formula
   desc "Terminal dashboard for uncommitted and unpushed work across many git repos"
   homepage "https://github.com/handpape/gitglance"
-  url "https://github.com/handpape/gitglance/archive/refs/tags/v0.1.0.tar.gz"
-  sha256 "RELEASE_SHA256"
+  version "__VERSION__"
   license "MIT"
-  head "https://github.com/handpape/gitglance.git", branch: "master"
 
-  depends_on "rust" => :build
+  on_arm do
+    url "https://github.com/handpape/gitglance/releases/download/v__VERSION__/gitglance-v__VERSION__-aarch64-apple-darwin.tar.gz"
+    sha256 "__ARM_SHA256__"
+  end
+  on_intel do
+    url "https://github.com/handpape/gitglance/releases/download/v__VERSION__/gitglance-v__VERSION__-x86_64-apple-darwin.tar.gz"
+    sha256 "__INTEL_SHA256__"
+  end
+
   depends_on :macos
 
   def install
-    system "cargo", "install", *std_cargo_args
+    bin.install "gitglance"
   end
 
   test do

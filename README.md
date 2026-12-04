@@ -34,7 +34,8 @@ cargo install --git https://github.com/handpape/gitglance
 ## 릴리스 (관리자용)
 
 `Cargo.toml` 의 `version` 을 올려 커밋한 뒤 `packaging/release.sh <homebrew-tap clone 경로>` —
-태그 push, 소스 tarball sha256 계산, tap formula 갱신·push 까지 한다.
+태그 push → GitHub Actions 가 Apple Silicon·Intel 실행 파일을 빌드해 릴리스에 올림 → sha256 으로 tap formula 갱신·push 까지 한다.
+`gh` 로그인이 필요하다.
 
 ## 사용
 

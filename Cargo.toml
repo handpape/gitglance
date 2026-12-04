@@ -1,6 +1,6 @@
 [package]
 name = "gitglance"
-version = "0.1.0"
+version = "0.1.1"
 description = "Terminal dashboard for uncommitted and unpushed work across many git repos"
 license = "MIT"
 repository = "https://github.com/handpape/gitglance"
@@ -29,3 +29,7 @@ walkdir = "2.5.1"
 [dev-dependencies]
 insta = "1.49.0"
 tempfile = "3.27.0"
+
+[profile.release]
+# 배포 파일 크기를 줄인다 (디버그 심볼 제거)
+strip = true

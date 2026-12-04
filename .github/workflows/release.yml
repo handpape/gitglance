@@ -1,0 +1,51 @@
+# 태그(v*)를 push 하면 macOS 용 실행 파일 두 개(Apple Silicon, Intel)를 빌드해 GitHub 릴리스에 올린다.
+# Homebrew formula 는 이 파일들을 받아 설치한다 (사용자 Mac 에서 Rust 빌드 없음).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "이미 있는 태그를 다시 빌드 (예: v0.1.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build
+        run: |
+          mkdir -p dist
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked --target "$target"
+            name="gitglance-$TAG-$target"
+            tar -czf "dist/$name.tar.gz" -C "target/$target/release" gitglance
+            (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          done
+          # 실행 파일이 맞는 CPU 용인지, macOS 기본 라이브러리만 쓰는지
+          file target/*/release/gitglance
+          otool -L target/x86_64-apple-darwin/release/gitglance
+          ./target/aarch64-apple-darwin/release/gitglance --version
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --verify-tag --title "gitglance ${TAG#v}" \
+              --notes "Install: \`brew tap handpape/tap && brew trust handpape/tap && brew install gitglance\`"
+          gh release upload "$TAG" dist/* --clobber
