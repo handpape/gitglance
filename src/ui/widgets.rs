@@ -154,7 +154,7 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
 pub fn commit_popup(frame: &mut Frame, files: &[String], input: &str) {
     dim_background(frame);
     let shown = files.len().min(6);
-    let height = shown as u16 + u16::from(files.len() > shown) + 6;
+    let height = shown as u16 + u16::from(files.len() > shown) + 7;
     let area = centered(frame.area(), 68, height);
     frame.render_widget(Clear, area);
     let n = files.len();
