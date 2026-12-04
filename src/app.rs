@@ -1,6 +1,9 @@
 //! App 상태 + update(Action). 순수 로직, UI 없음.
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+};
 
 use crate::{
     action::Action,
@@ -105,6 +108,17 @@ pub struct App {
     pending_g: bool,
     /// 최신이 앞
     pub log: VecDeque<LogEntry>,
+    /// 로컬 재스캔 주기 (0 = 끔)
+    pub refresh_seconds: u64,
+    /// Log 에 찍을 현재 시각 `HH:MM:SS`
+    pub clock: String,
+    /// 스캔 진행 중이면 (완료 수, 전체 수)
+    pub scanning: Option<(usize, usize)>,
+    /// main 이 확인해서 스캔 스레드를 띄운다
+    pub scan_requested: bool,
+    /// 이번 스캔 결과를 Log 에 남길지 (시작·`r` 만. 주기 재스캔은 조용히)
+    scan_verbose: bool,
+    scan_seen: HashSet<PathBuf>,
 }
 
 impl Default for App {
@@ -124,6 +138,12 @@ impl Default for App {
             selected: None,
             pending_g: false,
             log: VecDeque::new(),
+            refresh_seconds: 0,
+            clock: String::new(),
+            scanning: None,
+            scan_requested: false,
+            scan_verbose: false,
+            scan_seen: HashSet::new(),
         }
     }
 }
@@ -220,6 +240,23 @@ impl App {
         self.log.truncate(LOG_CAPACITY);
     }
 
+    fn request_scan(&mut self, verbose: bool) {
+        if self.scanning.is_none() && !self.scan_requested {
+            self.scan_requested = true;
+            self.scan_verbose = verbose;
+        }
+    }
+
+    fn log_now(&mut self, repo: &str, message: String, kind: LogKind) {
+        let time = self.clock.clone();
+        self.push_log(LogEntry {
+            time,
+            repo: repo.into(),
+            message,
+            kind,
+        });
+    }
+
     /// 상태 변경은 이 함수 하나로만 한다.
     pub fn update(&mut self, action: Action) {
         let was_g = std::mem::take(&mut self.pending_g);
@@ -265,6 +302,52 @@ impl App {
             }
             Action::FilterCancel => self.filter_input = None,
             Action::ClearFilter => self.filter.clear(),
+            Action::Rescan => self.request_scan(true),
+            Action::Tick { now, clock } => {
+                self.now = now;
+                self.clock = clock;
+                let due = self
+                    .last_scan
+                    .is_some_and(|t| now - t >= self.refresh_seconds as i64);
+                if self.refresh_seconds > 0 && due {
+                    self.request_scan(false);
+                }
+            }
+            Action::ScanLaunched => self.scan_requested = false,
+            Action::ScanStarted { total } => {
+                self.scanning = Some((0, total));
+                self.scan_seen.clear();
+            }
+            Action::RepoScanned(info) => {
+                if let Some((done, _)) = &mut self.scanning {
+                    *done += 1;
+                }
+                if self.scan_verbose {
+                    if let Some(err) = &info.error {
+                        let first = err.lines().next().unwrap_or_default().to_string();
+                        self.log_now(&info.name, first, LogKind::Error);
+                    }
+                }
+                self.scan_seen.insert(info.path.clone());
+                match self.repos.iter_mut().find(|r| r.path == info.path) {
+                    Some(slot) => *slot = *info,
+                    None => self.repos.push(*info),
+                }
+            }
+            Action::ScanFinished { millis } => {
+                self.scanning = None;
+                let seen = std::mem::take(&mut self.scan_seen);
+                self.repos.retain(|r| seen.contains(&r.path));
+                self.last_scan = Some(self.now);
+                if std::mem::take(&mut self.scan_verbose) {
+                    let msg = format!(
+                        "{} repos ({:.1}s)",
+                        self.repos.len(),
+                        millis as f64 / 1000.0
+                    );
+                    self.log_now("scan", msg, LogKind::Success);
+                }
+            }
         }
     }
 }
@@ -400,5 +483,78 @@ mod tests {
         }
         assert_eq!(app.log.len(), LOG_CAPACITY);
         assert_eq!(app.log[0].repo, "r59");
+    }
+
+    fn repo_at(path: &str) -> Box<RepoInfo> {
+        Box::new(RepoInfo {
+            name: path.trim_start_matches('/').into(),
+            path: path.into(),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn scan_fills_progressively_and_drops_vanished_repos() {
+        let mut app = App::new();
+        app.repos.push(*repo_at("/gone"));
+        app.update(Action::Rescan);
+        assert!(app.scan_requested);
+        app.update(Action::ScanLaunched);
+        assert!(!app.scan_requested);
+        app.update(Action::ScanStarted { total: 2 });
+        app.update(Action::RepoScanned(repo_at("/a")));
+        assert_eq!(app.scanning, Some((1, 2)));
+        // 진행 중에도 행이 바로 보인다
+        assert_eq!(app.repos.len(), 2);
+        // 진행 중 재요청은 무시
+        app.update(Action::Rescan);
+        assert!(!app.scan_requested);
+        let mut broken = repo_at("/b");
+        broken.error = Some("bad object\nmore".into());
+        app.update(Action::RepoScanned(broken));
+        app.update(Action::ScanFinished { millis: 400 });
+        assert_eq!(app.scanning, None);
+        let names: Vec<_> = app.repos.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(app.log[0].message, "2 repos (0.4s)");
+        assert_eq!(app.log[1].message, "bad object");
+        assert_eq!(app.log[1].kind, LogKind::Error);
+    }
+
+    #[test]
+    fn rescan_replaces_existing_row() {
+        let mut app = App::new();
+        app.update(Action::ScanStarted { total: 1 });
+        app.update(Action::RepoScanned(repo_at("/a")));
+        app.update(Action::ScanFinished { millis: 1 });
+        let mut changed = repo_at("/a");
+        changed.modified = 3;
+        app.update(Action::ScanStarted { total: 1 });
+        app.update(Action::RepoScanned(changed));
+        app.update(Action::ScanFinished { millis: 1 });
+        assert_eq!(app.repos.len(), 1);
+        assert_eq!(app.repos[0].modified, 3);
+    }
+
+    #[test]
+    fn periodic_rescan_is_quiet_and_respects_interval() {
+        let mut app = App::new();
+        app.refresh_seconds = 10;
+        let tick = |now| Action::Tick {
+            now,
+            clock: "12:00:00".into(),
+        };
+        app.update(tick(100));
+        assert!(!app.scan_requested, "no first scan yet → periodic waits");
+        app.update(Action::ScanStarted { total: 0 });
+        app.update(Action::ScanFinished { millis: 1 });
+        app.update(tick(105));
+        assert!(!app.scan_requested);
+        app.update(tick(110));
+        assert!(app.scan_requested);
+        app.update(Action::ScanLaunched);
+        app.update(Action::ScanStarted { total: 0 });
+        app.update(Action::ScanFinished { millis: 1 });
+        assert!(app.log.is_empty(), "periodic scans are not logged");
     }
 }

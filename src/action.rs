@@ -2,9 +2,9 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::app::Tab;
+use crate::{app::Tab, scan::repo::RepoInfo, scan::repo::UnixTime};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Quit,
     MoveUp,
@@ -21,6 +21,24 @@ pub enum Action {
     FilterCancel,
     /// 확정된 이름 필터 지우기 (대시보드에서 `esc`)
     ClearFilter,
+    /// `r` 로컬 재스캔
+    Rescan,
+
+    // ── 이벤트 루프·백그라운드에서 오는 것 ──
+    /// 주기 신호: 현재 시각과 Log 용 `HH:MM:SS`
+    Tick {
+        now: UnixTime,
+        clock: String,
+    },
+    /// main 이 스캔 스레드를 띄웠음 (요청 플래그를 내린다)
+    ScanLaunched,
+    ScanStarted {
+        total: usize,
+    },
+    RepoScanned(Box<RepoInfo>),
+    ScanFinished {
+        millis: u64,
+    },
 }
 
 impl Action {
@@ -56,6 +74,7 @@ impl Action {
             KeyCode::Char('s') => Some(Action::CycleSort),
             KeyCode::Char('/') => Some(Action::StartFilter),
             KeyCode::Esc => Some(Action::ClearFilter),
+            KeyCode::Char('r') => Some(Action::Rescan),
             _ => None,
         }
     }
