@@ -52,9 +52,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_tabs(frame, d, tabs);
     match d.tab {
         DetailTab::Changes => draw_changes(frame, r, d, body),
-        DetailTab::Branches => draw_branch_list(frame, r, body),
-        DetailTab::Commits => draw_commit_list(frame, app, r, body),
-        DetailTab::Stash => draw_stash(frame, r, body),
+        DetailTab::Branches => draw_branch_list(frame, r, d, body),
+        DetailTab::Commits => draw_commit_list(frame, app, r, d, body),
+        DetailTab::Stash => draw_stash(frame, app, d, body),
     }
     draw_not_pushed(frame, app, r, not_pushed);
     frame.render_widget(key_hints(&KEYS, keys.width), keys);
@@ -426,27 +426,82 @@ fn draw_diff(frame: &mut Frame, r: &RepoInfo, d: &DetailState, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// 다른 탭: 목록을 크게 보여주는 단순 화면
-fn draw_branch_list(frame: &mut Frame, r: &RepoInfo, area: Rect) {
+/// Branches 탭: 이름 · upstream · 앞/뒤 · 병합 여부
+fn draw_branch_list(frame: &mut Frame, r: &RepoInfo, d: &DetailState, area: Rect) {
     let block =
         panel(&format!("Branches {}", r.branches.len()), true).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let width = inner.width as usize;
-    let lines: Vec<Line> = r
-        .branches
-        .iter()
-        .map(|b| {
-            let mut line = branch_row(r, b, width.min(60), false);
-            if let Some(up) = &b.upstream {
-                line.spans.push(Span::styled(
-                    format!("   {up}"),
-                    Style::new().fg(theme::DIM),
-                ));
+    let dim = Style::new().fg(theme::DIM);
+    let mut lines = vec![Line::styled(
+        format!(
+            "  {:<32} {:<32} {:<10} {}",
+            "BRANCH", "UPSTREAM", "↑ / ↓", "STATE"
+        ),
+        dim,
+    )];
+    let rows = (inner.height as usize).saturating_sub(3);
+    let start = scroll_start(d.branch_sel, rows);
+    for (i, b) in r.branches.iter().enumerate().skip(start).take(rows) {
+        let upstream = match &b.upstream {
+            Some(u) => Span::styled(pad(u, 32), dim),
+            None if r.has_remote => {
+                Span::styled(pad("⊘ none", 32), Style::new().fg(theme::UNPUSHED))
             }
+            None => Span::styled(pad("(local)", 32), dim),
+        };
+        let sync = if b.ahead + b.behind > 0 {
+            let color = if b.ahead > 0 {
+                theme::UNPUSHED
+            } else {
+                theme::BEHIND
+            };
+            Span::styled(
+                pad(&format!("↑{} ↓{}", b.ahead, b.behind), 10),
+                Style::new().fg(color),
+            )
+        } else {
+            Span::styled(pad("·", 10), Style::new().fg(theme::FAINT))
+        };
+        let state = if b.is_head {
+            Span::styled("current", Style::new().fg(theme::ACCENT))
+        } else if b.merged {
+            Span::styled("merged", Style::new().fg(theme::CLEAN))
+        } else {
+            Span::raw("")
+        };
+        let line = Line::from(vec![
+            Span::styled(
+                if b.is_head { "* " } else { "  " },
+                Style::new().fg(theme::ACCENT),
+            ),
+            Span::styled(pad(&b.name, 32), Style::new().fg(theme::BRANCH)),
+            Span::raw(" "),
+            upstream,
+            Span::raw(" "),
+            sync,
+            Span::raw(" "),
+            state,
+        ]);
+        lines.push(if i == d.branch_sel {
+            line.style(Style::new().bg(theme::SURFACE_SEL))
+        } else {
             line
-        })
-        .collect();
+        });
+    }
+    let deletable = deletable_count(r);
+    if deletable > 0 {
+        lines.push(Line::raw(""));
+        let noun = if deletable == 1 { "branch" } else { "branches" };
+        lines.push(Line::styled(
+            truncate(
+                &format!("{deletable} merged {noun} can be deleted — press d"),
+                width,
+            ),
+            dim,
+        ));
+    }
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -472,48 +527,115 @@ fn commit_line(
     ])
 }
 
-fn draw_commit_list(frame: &mut Frame, app: &App, r: &RepoInfo, area: Rect) {
-    let block = panel("Commits", true).padding(Padding::horizontal(1));
+/// Commits 탭: 최근 커밋, 안 올린 것은 ↑ 표시
+fn draw_commit_list(frame: &mut Frame, app: &App, r: &RepoInfo, d: &DetailState, area: Rect) {
+    let title = match &d.history {
+        Some(h) => format!("Commits {}", h.len()),
+        None => "Commits".into(),
+    };
+    let block = panel(&title, true).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let width = inner.width as usize;
-    let mut lines = Vec::new();
-    if let Some(c) = &r.last_commit {
-        lines.push(Line::styled("Last commit", Style::new().fg(theme::DIM)));
-        lines.push(commit_line(
-            app,
-            &c.id,
-            &c.summary,
-            c.time,
-            c.files_changed,
-            width,
-        ));
-        lines.push(Line::raw(""));
+    let Some(history) = &d.history else {
+        frame.render_widget(Span::styled("loading…", Style::new().fg(theme::DIM)), inner);
+        return;
+    };
+    if history.is_empty() {
+        frame.render_widget(
+            Span::styled("no commits yet", Style::new().fg(theme::DIM)),
+            inner,
+        );
+        return;
     }
-    lines.push(Line::styled(
-        format!("Not pushed ({})", r.unpushed_commits.len()),
-        Style::new().fg(theme::DIM),
-    ));
-    lines.extend(
-        r.unpushed_commits
-            .iter()
-            .map(|c| commit_line(app, &c.id, &c.summary, c.time, c.files_changed, width)),
-    );
+    let width = inner.width as usize;
+    let rows = inner.height as usize;
+    let start = scroll_start(d.commit_sel, rows);
+    let lines: Vec<Line> = history
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(rows)
+        .map(|(i, c)| {
+            let unpushed = r.unpushed_commits.iter().any(|u| u.id == c.id);
+            let mut line = commit_line(app, &c.id, &c.summary, c.time, c.files_changed, width - 2);
+            line.spans.insert(
+                0,
+                if unpushed {
+                    Span::styled("↑ ", Style::new().fg(theme::UNPUSHED))
+                } else {
+                    Span::raw("  ")
+                },
+            );
+            if i == d.commit_sel {
+                line.style(Style::new().bg(theme::SURFACE_SEL))
+            } else {
+                line
+            }
+        })
+        .collect();
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn draw_stash(frame: &mut Frame, r: &RepoInfo, area: Rect) {
-    let block = panel("Stash", true).padding(Padding::horizontal(1));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let line = match r.stash_count {
-        0 => Line::styled("empty", Style::new().fg(theme::DIM)),
-        n => Line::styled(
-            format!("{n} stash {}", if n == 1 { "entry" } else { "entries" }),
-            Style::new().fg(theme::BRANCH),
-        ),
+/// Stash 탭: 왼쪽 목록, 오른쪽 선택한 stash 의 diff
+fn draw_stash(frame: &mut Frame, app: &App, d: &DetailState, area: Rect) {
+    let [list_area, _, diff_area] = Layout::horizontal([
+        Constraint::Length(56),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    let title = match &d.stashes {
+        Some(v) => format!("Stash {}", v.len()),
+        None => "Stash".into(),
     };
-    frame.render_widget(line, inner);
+    let block = panel(&title, true).padding(Padding::horizontal(1));
+    let inner = block.inner(list_area);
+    frame.render_widget(block, list_area);
+    let diff_block = panel("Stash diff", false);
+    let diff_inner = diff_block.inner(diff_area);
+    frame.render_widget(diff_block, diff_area);
+
+    let Some(stashes) = &d.stashes else {
+        frame.render_widget(Span::styled("loading…", Style::new().fg(theme::DIM)), inner);
+        return;
+    };
+    if stashes.is_empty() {
+        frame.render_widget(Span::styled("empty", Style::new().fg(theme::DIM)), inner);
+        return;
+    }
+    let width = inner.width as usize;
+    let lines: Vec<Line> = stashes
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let label = format!("stash@{{{}}}", e.index);
+            let when = age(app.now, e.time);
+            let msg_w = width.saturating_sub(label.width() + 2 + 2 + when.width());
+            let line = Line::from(vec![
+                Span::styled(format!("{label}  "), Style::new().fg(theme::BRANCH)),
+                Span::styled(pad(&e.message, msg_w), Style::new().fg(theme::TEXT)),
+                Span::raw("  "),
+                Span::styled(when, Style::new().fg(theme::DIM)),
+            ]);
+            if i == d.stash_sel {
+                line.style(Style::new().bg(theme::SURFACE_SEL))
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+
+    let selected = stashes.get(d.stash_sel).map(|e| e.index);
+    let diff: Vec<Line> = match &d.stash_diff {
+        Some((i, v)) if Some(*i) == selected => v
+            .iter()
+            .take(diff_inner.height as usize)
+            .map(|l| diff_line(l, diff_inner.width as usize))
+            .collect(),
+        _ => vec![Line::styled(" loading…", Style::new().fg(theme::DIM))],
+    };
+    frame.render_widget(Paragraph::new(diff), diff_inner);
 }
 
 fn draw_not_pushed(frame: &mut Frame, app: &App, r: &RepoInfo, area: Rect) {

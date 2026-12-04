@@ -156,6 +156,13 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner, String)> {
             git_result(git_cli::delete_branch(repo, name))
         }),
         fetch_concurrency: config.fetch_concurrency.max(1),
+        // 6단계 데이터 브랜치(scan/detail.rs)를 합치면 실제 함수로 바꾼다
+        commit: Arc::new(|_: &Path, _: &str| Err("commit is not available yet".to_string())),
+        history: Arc::new(|_: &Path, _: usize| Err("history is not available yet".to_string())),
+        stash_list: Arc::new(|_: &Path| Err("stash list is not available yet".to_string())),
+        stash_diff: Arc::new(|_: &Path, _: usize| {
+            Err("stash diff is not available yet".to_string())
+        }),
     };
     Ok((app, scanner, config.editor.clone()))
 }

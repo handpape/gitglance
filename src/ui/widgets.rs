@@ -150,6 +150,81 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
     h
 }
 
+/// 커밋 메시지 입력 팝업
+pub fn commit_popup(frame: &mut Frame, files: &[String], input: &str) {
+    dim_background(frame);
+    let shown = files.len().min(6);
+    let height = shown as u16 + u16::from(files.len() > shown) + 6;
+    let area = centered(frame.area(), 68, height);
+    frame.render_widget(Clear, area);
+    let n = files.len();
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme::ACCENT))
+        .title(Span::styled(
+            format!(" Commit {n} staged file{} ", if n == 1 { "" } else { "s" }),
+            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+        ))
+        .padding(Padding::horizontal(1));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = inner.width as usize;
+    let mut lines: Vec<Line> = vec![Line::raw("")];
+    lines.extend(files.iter().take(shown).map(|f| {
+        Line::from(vec![
+            Span::styled("  M  ", Style::new().fg(theme::CLEAN)),
+            Span::styled(
+                truncate(f, width.saturating_sub(5)),
+                Style::new().fg(theme::DIM),
+            ),
+        ])
+    }));
+    if files.len() > shown {
+        lines.push(Line::styled(
+            format!("  … {} more", files.len() - shown),
+            Style::new().fg(theme::DIM),
+        ));
+    }
+    lines.push(Line::raw(""));
+    // 입력이 길면 끝부분이 보이게
+    let visible: String = {
+        let max = width.saturating_sub(4);
+        let mut chars: Vec<char> = input.chars().collect();
+        while chars.iter().collect::<String>().width() > max {
+            chars.remove(0);
+        }
+        chars.into_iter().collect()
+    };
+    lines.push(Line::from(vec![
+        Span::styled(
+            "> ",
+            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(visible, Style::new().fg(theme::TEXT)),
+        Span::styled("▏", Style::new().fg(theme::ACCENT)),
+    ]));
+    lines.push(Line::raw(""));
+    lines.push(
+        Line::from(vec![
+            key_badge("esc"),
+            Span::styled(" Cancel    ", Style::new().fg(theme::DIM)),
+            Span::styled(
+                " ⏎  Commit ",
+                Style::new()
+                    .fg(theme::BG)
+                    .bg(if input.trim().is_empty() {
+                        theme::DIM
+                    } else {
+                        theme::ACCENT
+                    })
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ])
+        .right_aligned(),
+    );
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 /// 도움말 팝업: 화면별 키 전체
 pub fn help_popup(frame: &mut Frame, screen: crate::app::Screen) {
     use crate::app::Screen;
@@ -167,6 +242,7 @@ pub fn help_popup(frame: &mut Frame, screen: crate::app::Screen) {
         ("t", "shell in repository"),
         ("g", "lazygit"),
         ("y", "copy path"),
+        ("z", "view stash"),
         ("q", "quit"),
     ];
     const DETAIL: &[(&str, &str)] = &[
@@ -175,6 +251,7 @@ pub fn help_popup(frame: &mut Frame, screen: crate::app::Screen) {
         ("PgUp PgDn", "scroll diff"),
         ("1-4", "tabs"),
         ("space", "stage / unstage"),
+        ("c", "commit staged files"),
         ("p", "push current branch"),
         ("d", "delete merged branches"),
         ("f / r", "fetch all / rescan"),

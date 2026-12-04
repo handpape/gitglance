@@ -9,7 +9,7 @@ use crate::{
     action::{Action, KeyContext},
     scan::{
         detail::{DiffLine, DiffLineKind},
-        repo::{FileChange, RepoInfo, UnixTime},
+        repo::{CommitInfo, FileChange, RepoInfo, UnixTime},
         status::{self, Status},
     },
 };
@@ -96,7 +96,29 @@ pub struct DetailState {
     pub branch_sel: usize,
     pub diff_scroll: usize,
     pub diff: Option<DiffView>,
+    /// Commits 탭: 최근 커밋 (None = 아직 안 불러옴)
+    pub history: Option<Vec<CommitInfo>>,
+    pub commit_sel: usize,
+    /// Stash 탭
+    pub stashes: Option<Vec<StashItem>>,
+    pub stash_sel: usize,
+    /// 선택한 stash 의 diff (index, 줄)
+    pub stash_diff: Option<(usize, Vec<DiffLine>)>,
+    history_pending: bool,
+    stash_pending: bool,
+    stash_diff_pending: Option<usize>,
 }
+
+/// stash 한 줄 (worker 가 git2 결과에서 옮겨 담는다)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashItem {
+    pub index: usize,
+    pub message: String,
+    pub time: UnixTime,
+}
+
+/// Commits 탭에 보여줄 최근 커밋 수
+pub const HISTORY_LIMIT: usize = 50;
 
 /// worker 에 맡길 일. main 이 꺼내서 스레드로 실행하고 결과를 Action 으로 돌려준다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +144,16 @@ pub enum Job {
     DeleteBranches {
         repo: PathBuf,
         names: Vec<String>,
+    },
+    Commit {
+        repo: PathBuf,
+        message: String,
+    },
+    LoadHistory(PathBuf),
+    LoadStashes(PathBuf),
+    LoadStashDiff {
+        repo: PathBuf,
+        index: usize,
     },
 }
 
@@ -328,6 +360,8 @@ pub struct App {
     pub external: Option<External>,
     /// `NO_COLOR` — 색을 끄고 기호만
     pub no_color: bool,
+    /// `c` 커밋 메시지 입력 중
+    pub commit_input: Option<String>,
 }
 
 impl Default for App {
@@ -369,6 +403,7 @@ impl Default for App {
             help: false,
             external: None,
             no_color: false,
+            commit_input: None,
         }
     }
 }
@@ -486,6 +521,8 @@ impl App {
     pub fn key_context(&self) -> KeyContext {
         if self.help {
             KeyContext::Help
+        } else if self.commit_input.is_some() {
+            KeyContext::CommitInput
         } else if self.confirm.is_some() {
             KeyContext::Confirm
         } else if self.push_modal.is_some() {
@@ -562,6 +599,14 @@ impl App {
             branch_sel: 0,
             diff_scroll: 0,
             diff: None,
+            history: None,
+            commit_sel: 0,
+            stashes: None,
+            stash_sel: 0,
+            stash_diff: None,
+            history_pending: false,
+            stash_pending: false,
+            stash_diff_pending: None,
         });
         self.screen = Screen::Detail;
     }
@@ -598,11 +643,16 @@ impl App {
         let (Some(d), Some((u, st, b))) = (self.detail.as_mut(), lens) else {
             return;
         };
-        let (sel, len) = match d.focus {
-            Panel::Unstaged => (&mut d.unstaged_sel, u),
-            Panel::Staged => (&mut d.staged_sel, st),
-            Panel::Branches => (&mut d.branch_sel, b),
-            Panel::Diff => (&mut d.diff_scroll, diff_len),
+        let history_len = d.history.as_ref().map_or(0, Vec::len);
+        let stash_len = d.stashes.as_ref().map_or(0, Vec::len);
+        let (sel, len) = match (d.tab, d.focus) {
+            (DetailTab::Branches, _) => (&mut d.branch_sel, b),
+            (DetailTab::Commits, _) => (&mut d.commit_sel, history_len),
+            (DetailTab::Stash, _) => (&mut d.stash_sel, stash_len),
+            (DetailTab::Changes, Panel::Unstaged) => (&mut d.unstaged_sel, u),
+            (DetailTab::Changes, Panel::Staged) => (&mut d.staged_sel, st),
+            (DetailTab::Changes, Panel::Branches) => (&mut d.branch_sel, b),
+            (DetailTab::Changes, Panel::Diff) => (&mut d.diff_scroll, diff_len),
         };
         let last = len.saturating_sub(1);
         *sel = match to {
@@ -659,6 +709,36 @@ impl App {
 
         if self.screen != Screen::Detail {
             return;
+        }
+        if let Some(d) = self.detail.as_mut() {
+            match d.tab {
+                DetailTab::Commits if d.history.is_none() && !d.history_pending => {
+                    d.history_pending = true;
+                    self.jobs.push(Job::LoadHistory(d.path.clone()));
+                }
+                DetailTab::Stash if d.stashes.is_none() && !d.stash_pending => {
+                    d.stash_pending = true;
+                    self.jobs.push(Job::LoadStashes(d.path.clone()));
+                }
+                DetailTab::Stash => {
+                    let want = d
+                        .stashes
+                        .as_ref()
+                        .and_then(|v| v.get(d.stash_sel))
+                        .map(|e| e.index);
+                    let shown = d.stash_diff.as_ref().map(|(i, _)| *i);
+                    if let Some(index) = want {
+                        if shown != Some(index) && d.stash_diff_pending != Some(index) {
+                            d.stash_diff_pending = Some(index);
+                            self.jobs.push(Job::LoadStashDiff {
+                                repo: d.path.clone(),
+                                index,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         let want = self
             .current_file()
@@ -812,6 +892,15 @@ impl App {
                                 v.lines.clear();
                                 v.file.clear();
                             }
+                            // 열려 있는 탭 목록도 새로 (이전 목록은 새 결과가 올 때까지 보인다)
+                            if d.history.is_some() && !d.history_pending {
+                                d.history_pending = true;
+                                self.jobs.push(Job::LoadHistory(path.clone()));
+                            }
+                            if d.stashes.is_some() && !d.stash_pending {
+                                d.stash_pending = true;
+                                self.jobs.push(Job::LoadStashes(path.clone()));
+                            }
                         }
                         self.clamp_detail();
                     }
@@ -865,6 +954,96 @@ impl App {
                 // 아래 was_g 는 이미 꺼냈으므로 여기 도착했다면 g 한 번만 눌린 상태였다
                 if was_g {
                     self.request_external(ExternalKind::Lazygit);
+                }
+            }
+            Action::CommitChar(c) => {
+                if let Some(m) = &mut self.commit_input {
+                    m.push(c);
+                }
+            }
+            Action::CommitBackspace => {
+                if let Some(m) = &mut self.commit_input {
+                    m.pop();
+                }
+            }
+            Action::CommitCancel => self.commit_input = None,
+            Action::CommitSubmit => self.submit_commit(),
+            Action::CommitDone { repo, result, info } => {
+                let name = info.name.clone();
+                match result {
+                    Ok(msg) => self.log_now(&name, msg, LogKind::Success),
+                    Err(e) => self.log_now(&name, format!("commit failed: {e}"), LogKind::Error),
+                }
+                if info.error.is_none() {
+                    self.replace_repo(*info);
+                    self.clamp_detail();
+                }
+                if let Some(d) = self.detail.as_mut().filter(|d| d.path == repo) {
+                    // 새 커밋이 생겼으니 이력 다시
+                    d.history = None;
+                    d.history_pending = false;
+                }
+            }
+            Action::HistoryLoaded { repo, result } => {
+                if let Some(d) = self.detail.as_mut().filter(|d| d.path == repo) {
+                    d.history_pending = false;
+                    match result {
+                        Ok(v) => {
+                            d.commit_sel = d.commit_sel.min(v.len().saturating_sub(1));
+                            d.history = Some(v);
+                        }
+                        Err(e) => {
+                            d.history = Some(Vec::new());
+                            let name = repo_name(&repo);
+                            self.log_now(&name, e, LogKind::Error);
+                        }
+                    }
+                }
+            }
+            Action::StashesLoaded { repo, result } => {
+                if let Some(d) = self.detail.as_mut().filter(|d| d.path == repo) {
+                    d.stash_pending = false;
+                    match result {
+                        Ok(v) => {
+                            d.stash_sel = d.stash_sel.min(v.len().saturating_sub(1));
+                            // 목록이 바뀌면 diff 도 다시 (index 가 밀릴 수 있다)
+                            if d.stashes.as_ref() != Some(&v) {
+                                d.stash_diff = None;
+                            }
+                            d.stashes = Some(v);
+                        }
+                        Err(e) => {
+                            d.stashes = Some(Vec::new());
+                            let name = repo_name(&repo);
+                            self.log_now(&name, e, LogKind::Error);
+                        }
+                    }
+                }
+            }
+            Action::StashDiffLoaded {
+                repo,
+                index,
+                result,
+            } => {
+                if let Some(d) = self.detail.as_mut().filter(|d| d.path == repo) {
+                    if d.stash_diff_pending == Some(index) {
+                        d.stash_diff_pending = None;
+                        let lines = result.unwrap_or_else(|e| {
+                            vec![DiffLine {
+                                kind: DiffLineKind::Meta,
+                                old_no: None,
+                                new_no: None,
+                                text: e,
+                            }]
+                        });
+                        d.stash_diff = Some((index, lines));
+                    }
+                }
+            }
+            Action::ViewStash => {
+                self.open_detail();
+                if let Some(d) = self.detail.as_mut() {
+                    d.tab = DetailTab::Stash;
                 }
             }
             Action::ShowHelp => self.help = true,
@@ -993,7 +1172,8 @@ impl App {
             | Action::ModalSubmit
             | Action::ModalClose
             | Action::AskPush
-            | Action::AskDeleteMerged => {}
+            | Action::AskDeleteMerged
+            | Action::StartCommit => {}
             Action::Back
             | Action::NextPanel
             | Action::PrevPanel
@@ -1070,6 +1250,7 @@ impl App {
             Action::ToggleStage => self.ask_toggle_stage(),
             Action::AskPush => self.ask_push(),
             Action::AskDeleteMerged => self.ask_delete_merged(),
+            Action::StartCommit => self.start_commit(),
             _ => return false,
         }
         true
@@ -1115,6 +1296,37 @@ impl App {
         self.fetching = Some((0, paths.len()));
         self.fetch_failed = 0;
         self.jobs.push(Job::FetchAll(paths));
+    }
+
+    fn start_commit(&mut self) {
+        let Some(r) = self.detail_repo() else { return };
+        if r.staged.is_empty() {
+            let name = r.name.clone();
+            self.log_now(
+                &name,
+                "nothing staged — press space on a file to stage it".into(),
+                LogKind::Info,
+            );
+            return;
+        }
+        self.commit_input = Some(String::new());
+    }
+
+    /// 커밋 메시지 확정: 입력 자체가 확인 단계다 (빈 메시지는 무시).
+    fn submit_commit(&mut self) {
+        let Some(message) = self.commit_input.take() else {
+            return;
+        };
+        let message = message.trim().to_string();
+        let Some(repo) = self.detail.as_ref().map(|d| d.path.clone()) else {
+            return;
+        };
+        if message.is_empty() {
+            // 입력창은 그대로 둔다
+            self.commit_input = Some(String::new());
+            return;
+        }
+        self.jobs.push(Job::Commit { repo, message });
     }
 
     fn ask_push(&mut self) {
@@ -1698,5 +1910,62 @@ mod tests {
         assert_eq!(app.key_context(), KeyContext::Help);
         app.update(Action::CloseHelp);
         assert_eq!(app.key_context(), KeyContext::Detail);
+    }
+
+    #[test]
+    fn commit_input_flow() {
+        let mut app = demo::app();
+        app.update(Action::MoveDown); // trikey: staged 없음
+        app.update(Action::OpenDetail);
+        app.update(Action::StartCommit);
+        assert!(app.commit_input.is_none());
+        assert!(app.log[0].message.starts_with("nothing staged"));
+
+        app.update(Action::Back);
+        app.update(Action::MoveUp); // keybar: Cargo.toml staged
+        app.update(Action::OpenDetail);
+        app.jobs.clear();
+        app.update(Action::StartCommit);
+        assert_eq!(app.key_context(), KeyContext::CommitInput);
+        // 빈 메시지는 제출되지 않고 입력창 유지
+        app.update(Action::CommitChar(' '));
+        app.update(Action::CommitSubmit);
+        assert!(app.commit_input.is_some());
+        assert!(app.jobs.is_empty());
+        for c in "fix: x".chars() {
+            app.update(Action::CommitChar(c));
+        }
+        app.update(Action::CommitBackspace);
+        app.update(Action::CommitChar('y'));
+        app.update(Action::CommitSubmit);
+        assert!(app.commit_input.is_none());
+        assert!(matches!(&app.jobs[..], [Job::Commit { message, .. }] if message == "fix: y"));
+    }
+
+    #[test]
+    fn commit_cancel_runs_nothing() {
+        let mut app = demo::app();
+        app.update(Action::OpenDetail);
+        app.jobs.clear();
+        app.update(Action::StartCommit);
+        app.update(Action::CommitChar('x'));
+        app.update(Action::CommitCancel);
+        assert!(app.commit_input.is_none());
+        assert!(app.jobs.is_empty());
+    }
+
+    #[test]
+    fn tabs_load_once() {
+        let mut app = demo::app();
+        app.update(Action::OpenDetail);
+        app.jobs.clear();
+        app.update(Action::SetDetailTab(DetailTab::Commits));
+        app.update(Action::MoveDown);
+        let n = app
+            .jobs
+            .iter()
+            .filter(|j| matches!(j, Job::LoadHistory(_)))
+            .count();
+        assert_eq!(n, 1, "history requested once while pending");
     }
 }

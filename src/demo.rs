@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    app::{App, LogEntry, LogKind},
+    app::{App, LogEntry, LogKind, StashItem},
     scan::{
         detail::{DiffLine, DiffLineKind},
         repo::{BranchInfo, CommitInfo, FileChange, RepoInfo, UnixTime},
@@ -466,5 +466,74 @@ pub fn scanner() -> Scanner {
         push: Arc::new(|_: &Path, _: &str, _: bool| Err("demo mode is read-only".to_string())),
         delete_branch: Arc::new(|_: &Path, _: &str| Err("demo mode is read-only".to_string())),
         fetch_concurrency: 4,
+        commit: Arc::new(|_: &Path, _: &str| Err("demo mode is read-only".to_string())),
+        history: Arc::new(|p: &Path, limit: usize| Ok(history(p, limit))),
+        stash_list: Arc::new(|p: &Path| Ok(stashes(p))),
+        stash_diff: Arc::new(|_: &Path, _: usize| Ok(stash_diff())),
     }
+}
+
+/// 데모 최근 커밋: 안 올린 커밋 + 마지막 커밋 + 지어낸 예전 커밋 몇 개
+pub fn history(path: &Path, limit: usize) -> Vec<CommitInfo> {
+    let Some(r) = repos().into_iter().find(|r| r.path == path) else {
+        return Vec::new();
+    };
+    let mut out = r.unpushed_commits.clone();
+    if let Some(last) = &r.last_commit {
+        if !out.iter().any(|c| c.summary == last.summary) {
+            out.push(CommitInfo {
+                id: "7e21b04".into(),
+                ..last.clone()
+            });
+        }
+    }
+    let base = out.last().map_or(NOW, |c| c.time);
+    for (i, (id, msg)) in [
+        ("5d9a2f1", "chore: bump deps"),
+        ("c08e7b3", "fix: menu bar icon size"),
+        ("19af640", "feat: settings window"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        out.push(commit(id, msg, NOW - base + (i as i64 + 1) * D, 2));
+    }
+    out.truncate(limit);
+    out
+}
+
+/// 데모 stash: keybar 1개, team-tasks 2개 (DESIGN 8장 개수)
+pub fn stashes(path: &Path) -> Vec<StashItem> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let item = |index, message: &str, age| StashItem {
+        index,
+        message: message.into(),
+        time: NOW - age,
+    };
+    match name {
+        "keybar" => vec![item(
+            0,
+            "WIP on main: 91be0d4 refactor: split vault module",
+            6 * H,
+        )],
+        "team-tasks" => vec![
+            item(0, "WIP on main: try kanban drag", 3 * D),
+            item(1, "On main: due date experiments", 5 * D),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+pub fn stash_diff() -> Vec<DiffLine> {
+    use DiffLineKind::*;
+    vec![
+        line(Meta, None, None, "src/ui/menu.rs"),
+        line(Hunk, None, None, "@@ -12,4 +12,5 @@ fn build_menu() {"),
+        line(Context, Some(12), Some(12), "    let menu = Menu::new();"),
+        line(Add, None, Some(13), "    menu.add(Item::separator());"),
+        line(Context, Some(13), Some(14), "    menu.add(lock_item());"),
+    ]
 }

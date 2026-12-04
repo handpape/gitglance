@@ -44,6 +44,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
         if let Some(c) = &app.confirm {
             widgets::confirm_popup(frame, &c.title, &c.lines, &c.verb, c.danger);
         }
+        if let (Some(input), Some(r)) = (&app.commit_input, app.detail_repo()) {
+            let files: Vec<String> = r.staged.iter().map(|f| f.path.clone()).collect();
+            widgets::commit_popup(frame, &files, input);
+        }
         if app.help {
             widgets::help_popup(frame, app.screen);
         }
@@ -207,6 +211,19 @@ mod tests {
                         file,
                         staged,
                     }),
+                    Job::LoadHistory(repo) => app.update(Action::HistoryLoaded {
+                        result: Ok(demo::history(&repo, crate::app::HISTORY_LIMIT)),
+                        repo,
+                    }),
+                    Job::LoadStashes(repo) => app.update(Action::StashesLoaded {
+                        result: Ok(demo::stashes(&repo)),
+                        repo,
+                    }),
+                    Job::LoadStashDiff { repo, index } => app.update(Action::StashDiffLoaded {
+                        repo,
+                        index,
+                        result: Ok(demo::stash_diff()),
+                    }),
                     other => panic!("unexpected job in demo test: {other:?}"),
                 }
             }
@@ -257,10 +274,11 @@ mod tests {
         let mut app = detail_app();
         for (tab, needle) in [
             (crate::app::DetailTab::Branches, "fix/menu-flicker"),
-            (crate::app::DetailTab::Commits, "Last commit"),
-            (crate::app::DetailTab::Stash, "1 stash entry"),
+            (crate::app::DetailTab::Commits, "settings window"),
+            (crate::app::DetailTab::Stash, "stash@{0}"),
         ] {
             app.update(Action::SetDetailTab(tab));
+            run_jobs(&mut app);
             assert!(text(&render(&app)).contains(needle), "{needle}");
         }
     }
@@ -393,5 +411,36 @@ mod tests {
         assert!(sel.modifier.contains(ratatui::style::Modifier::REVERSED));
         // 상태는 기호로 구분된다
         assert!(text(&t).contains("✎ dirty") && text(&t).contains("◌ idle"));
+    }
+
+    #[test]
+    fn snapshot_commit_popup() {
+        let mut app = detail_app();
+        app.update(Action::StartCommit);
+        for c in "feat: touch id fallback".chars() {
+            app.update(Action::CommitChar(c));
+        }
+        insta::assert_snapshot!(render(&app).backend());
+    }
+
+    #[test]
+    fn snapshot_commits_tab() {
+        let mut app = detail_app();
+        app.update(Action::SetDetailTab(crate::app::DetailTab::Commits));
+        run_jobs(&mut app);
+        app.update(Action::MoveDown);
+        insta::assert_snapshot!(render(&app).backend());
+    }
+
+    #[test]
+    fn snapshot_stash_tab_via_z() {
+        let mut app = demo::app();
+        app.update(Action::ViewStash); // keybar
+        run_jobs(&mut app);
+        assert_eq!(
+            app.detail.as_ref().unwrap().tab,
+            crate::app::DetailTab::Stash
+        );
+        insta::assert_snapshot!(render(&app).backend());
     }
 }

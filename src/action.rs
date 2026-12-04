@@ -5,10 +5,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::path::PathBuf;
 
 use crate::{
-    app::{DetailTab, Tab},
+    app::{DetailTab, StashItem, Tab},
     scan::{
         detail::DiffLine,
-        repo::{RepoInfo, UnixTime},
+        repo::{CommitInfo, RepoInfo, UnixTime},
     },
 };
 
@@ -25,6 +25,8 @@ pub enum KeyContext {
     PushModal,
     /// 도움말 팝업 (아무 키나 닫기)
     Help,
+    /// 커밋 메시지 입력 중
+    CommitInput,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +154,34 @@ pub enum Action {
         repo: String,
         result: Result<String, String>,
     },
+
+    // ── 6단계: 커밋·이력·stash ──
+    /// `c` (상세) 커밋 메시지 입력 시작
+    StartCommit,
+    CommitChar(char),
+    CommitBackspace,
+    CommitSubmit,
+    CommitCancel,
+    /// `z` (대시보드) 선택 저장소의 stash 보기
+    ViewStash,
+    CommitDone {
+        repo: PathBuf,
+        result: Result<String, String>,
+        info: Box<RepoInfo>,
+    },
+    HistoryLoaded {
+        repo: PathBuf,
+        result: Result<Vec<CommitInfo>, String>,
+    },
+    StashesLoaded {
+        repo: PathBuf,
+        result: Result<Vec<StashItem>, String>,
+    },
+    StashDiffLoaded {
+        repo: PathBuf,
+        index: usize,
+        result: Result<Vec<DiffLine>, String>,
+    },
 }
 
 impl Action {
@@ -170,6 +200,15 @@ impl Action {
                 _ => None,
             },
             KeyContext::Help => Some(Action::CloseHelp),
+            KeyContext::CommitInput => match key.code {
+                KeyCode::Enter => Some(Action::CommitSubmit),
+                KeyCode::Esc => Some(Action::CommitCancel),
+                KeyCode::Backspace => Some(Action::CommitBackspace),
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::CommitChar(c))
+                }
+                _ => None,
+            },
             KeyContext::PushModal => match key.code {
                 KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
                 KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
@@ -212,6 +251,7 @@ impl Action {
                 KeyCode::Char('t') => Some(Action::OpenShell),
                 KeyCode::Char('y') => Some(Action::CopyPath),
                 KeyCode::Char('?') => Some(Action::ShowHelp),
+                KeyCode::Char('c') => Some(Action::StartCommit),
                 _ => None,
             },
             KeyContext::Dashboard => match key.code {
@@ -231,6 +271,7 @@ impl Action {
                 KeyCode::Enter => Some(Action::OpenDetail),
                 KeyCode::Char('f') => Some(Action::FetchAll),
                 KeyCode::Char('P') => Some(Action::OpenPushModal),
+                KeyCode::Char('z') => Some(Action::ViewStash),
                 KeyCode::Char('o') => Some(Action::OpenEditor),
                 KeyCode::Char('t') => Some(Action::OpenShell),
                 KeyCode::Char('y') => Some(Action::CopyPath),

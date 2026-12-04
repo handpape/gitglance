@@ -14,8 +14,11 @@ use std::{
 
 use crate::{
     action::Action,
-    app::Job,
-    scan::{detail::DiffLine, repo::RepoInfo},
+    app::{Job, StashItem, HISTORY_LIMIT},
+    scan::{
+        detail::DiffLine,
+        repo::{CommitInfo, RepoInfo},
+    },
 };
 
 /// 저장소 경로 목록을 찾는 함수
@@ -37,6 +40,15 @@ pub type PushFn = dyn Fn(&Path, &str, bool) -> Result<(), String> + Send + Sync;
 /// (저장소, 브랜치) → `git branch -d`
 pub type DeleteBranchFn = dyn Fn(&Path, &str) -> Result<(), String> + Send + Sync;
 
+/// (저장소, 메시지) → 새 커밋 해시
+pub type CommitFn = dyn Fn(&Path, &str) -> Result<String, String> + Send + Sync;
+/// 최근 커밋 목록
+pub type HistoryFn = dyn Fn(&Path, usize) -> Result<Vec<CommitInfo>, String> + Send + Sync;
+/// stash 목록
+pub type StashListFn = dyn Fn(&Path) -> Result<Vec<StashItem>, String> + Send + Sync;
+/// (저장소, stash index) → diff
+pub type StashDiffFn = dyn Fn(&Path, usize) -> Result<Vec<DiffLine>, String> + Send + Sync;
+
 /// 백그라운드 일에 필요한 함수 묶음. 실제 git 과 데모·테스트용 가짜를 갈아 끼울 수 있게.
 #[derive(Clone)]
 pub struct Scanner {
@@ -50,6 +62,10 @@ pub struct Scanner {
     pub delete_branch: Arc<DeleteBranchFn>,
     /// fetch all 동시 실행 수
     pub fetch_concurrency: usize,
+    pub commit: Arc<CommitFn>,
+    pub history: Arc<HistoryFn>,
+    pub stash_list: Arc<StashListFn>,
+    pub stash_diff: Arc<StashDiffFn>,
 }
 
 /// 쓰기 작업 뒤 행을 새로 읽는다: 상세 정보까지 되면 그걸로, 아니면 기본 수집.
@@ -133,6 +149,30 @@ pub fn spawn_job(job: Job, scanner: Scanner, tx: Sender<Action>) -> thread::Join
                     repo,
                     results,
                     info,
+                });
+            }
+            Job::Commit { repo, message } => {
+                let result = (scanner.commit)(&repo, &message).map(|id| {
+                    let first = message.lines().next().unwrap_or_default();
+                    format!("committed {id} {first}")
+                });
+                let info = reread(&scanner, &repo);
+                let _ = tx.send(Action::CommitDone { repo, result, info });
+            }
+            Job::LoadHistory(repo) => {
+                let result = (scanner.history)(&repo, HISTORY_LIMIT);
+                let _ = tx.send(Action::HistoryLoaded { repo, result });
+            }
+            Job::LoadStashes(repo) => {
+                let result = (scanner.stash_list)(&repo);
+                let _ = tx.send(Action::StashesLoaded { repo, result });
+            }
+            Job::LoadStashDiff { repo, index } => {
+                let result = (scanner.stash_diff)(&repo, index);
+                let _ = tx.send(Action::StashDiffLoaded {
+                    repo,
+                    index,
+                    result,
                 });
             }
             Job::ToggleStage { repo, file, staged } => {
@@ -219,7 +259,25 @@ mod tests {
                 }
             }),
             fetch_concurrency: 2,
+            commit: Arc::new(|_: &Path, _: &str| Ok("abc1234".into())),
+            history: Arc::new(|_: &Path, _: usize| Ok(Vec::new())),
+            stash_list: Arc::new(|_: &Path| Ok(Vec::new())),
+            stash_diff: Arc::new(|_: &Path, _: usize| Ok(Vec::new())),
         }
+    }
+
+    #[test]
+    fn commit_reports_hash_and_first_line() {
+        let (tx, rx) = mpsc::channel();
+        let job = Job::Commit {
+            repo: "/r".into(),
+            message: "feat: x\n\nbody".into(),
+        };
+        spawn_job(job, fake(Arc::new(Vec::new)), tx).join().unwrap();
+        let msgs: Vec<Action> = rx.try_iter().collect();
+        assert!(
+            matches!(&msgs[0], Action::CommitDone { result: Ok(m), .. } if m == "committed abc1234 feat: x")
+        );
     }
 
     #[test]
