@@ -353,7 +353,10 @@ fn read_unpushed(
     Ok(out)
 }
 
-fn commit_info(repo: &Repository, commit: &git2::Commit<'_>) -> Result<CommitInfo, git2::Error> {
+pub(super) fn commit_info(
+    repo: &Repository,
+    commit: &git2::Commit<'_>,
+) -> Result<CommitInfo, git2::Error> {
     // 첫 부모와 비교한 변경 파일 수 (루트 커밋은 빈 트리와 비교). rename 탐지는 안 함.
     let tree = commit.tree()?;
     let parent_tree = match commit.parent(0) {
@@ -369,6 +372,6 @@ fn commit_info(repo: &Repository, commit: &git2::Commit<'_>) -> Result<CommitInf
     })
 }
 
-fn short_id(oid: &Oid) -> String {
+pub(super) fn short_id(oid: &Oid) -> String {
     oid.to_string()[..7].to_string()
 }
