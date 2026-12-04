@@ -10,6 +10,7 @@
 | `docs/SPEC.md` | 기능 명세 — 무엇을 하는가, 상태 판정 규칙, 설정, CLI |
 | `docs/DESIGN.md` | 화면 명세 — 레이아웃, 색, 위젯 매핑, 키 바인딩 |
 | `docs/PLAN.md` | 단계별 작업 계획과 완료 조건 — **현재 단계만** 작업한다 |
+| `docs/DISTRIBUTION.md` | 배포 — Homebrew tap 구조, 새 버전 릴리스 절차, 동료용 설치 안내 |
 
 ## 기술 스택
 

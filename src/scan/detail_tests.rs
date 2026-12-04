@@ -673,3 +673,131 @@ fn recent_commits_order_and_files() {
     assert_eq!(two[0], all[0]);
     assert_eq!(two[1], all[1]);
 }
+
+// ── 7단계: discard ──
+
+/// 테스트용 휴지통: 실제 휴지통 대신 `bin` 폴더로 옮기고 옮긴 이름을 기록
+fn fake_trash(bin: &Path) -> impl Fn(&Path) -> Result<()> + '_ {
+    move |p: &Path| {
+        fs::create_dir_all(bin)?;
+        fs::rename(p, bin.join(p.file_name().unwrap()))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn discard_modified_keeps_staged_part_and_trashes_current_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, bin) = (tmp.path().join("r"), tmp.path().join("bin"));
+    init(&dir);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    fs::write(dir.join("keep.txt"), "keep\n").unwrap();
+    commit_all(&dir, "init");
+    // staged: two, unstaged: three
+    fs::write(dir.join("a.txt"), "two\n").unwrap();
+    git(&dir, &["add", "a.txt"]);
+    fs::write(dir.join("a.txt"), "three\n").unwrap();
+    fs::write(dir.join("keep.txt"), "changed\n").unwrap();
+
+    discard(&dir, "a.txt", false, &fake_trash(&bin)).unwrap();
+
+    assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "two\n");
+    assert_eq!(fs::read_to_string(bin.join("a.txt")).unwrap(), "three\n");
+    // 다른 파일은 건드리지 않음
+    assert_eq!(fs::read_to_string(dir.join("keep.txt")).unwrap(), "changed\n");
+    assert_eq!(status(&dir), "M  a.txt\n M keep.txt\n");
+}
+
+#[test]
+fn discard_deleted_file_restores_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, bin) = (tmp.path().join("r"), tmp.path().join("bin"));
+    init(&dir);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    commit_all(&dir, "init");
+    fs::remove_file(dir.join("a.txt")).unwrap();
+
+    discard(&dir, "a.txt", false, &fake_trash(&bin)).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+    assert!(!bin.exists(), "nothing to trash for a deleted file");
+    assert_eq!(status(&dir), "");
+}
+
+#[test]
+fn discard_untracked_file_and_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, bin) = (tmp.path().join("r"), tmp.path().join("bin"));
+    init(&dir);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    commit_all(&dir, "init");
+    fs::write(dir.join("new.txt"), "new\n").unwrap();
+    fs::create_dir_all(dir.join("out/sub")).unwrap();
+    fs::write(dir.join("out/sub/x.txt"), "x\n").unwrap();
+
+    discard(&dir, "new.txt", true, &fake_trash(&bin)).unwrap();
+    discard(&dir, "out/", true, &fake_trash(&bin)).unwrap();
+    assert!(bin.join("new.txt").exists());
+    assert!(bin.join("out/sub/x.txt").exists());
+    assert_eq!(status(&dir), "");
+}
+
+#[test]
+fn discard_refuses_when_state_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, bin) = (tmp.path().join("r"), tmp.path().join("bin"));
+    init(&dir);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    commit_all(&dir, "init");
+    let trash = fake_trash(&bin);
+
+    // 변경이 이미 없음
+    assert!(discard(&dir, "a.txt", false, &trash).is_err());
+    // untracked 로 봤는데 그새 add 됨
+    fs::write(dir.join("new.txt"), "new\n").unwrap();
+    git(&dir, &["add", "new.txt"]);
+    assert!(discard(&dir, "new.txt", true, &trash).is_err());
+    // 폴더 안에 staged 파일이 섞임
+    fs::create_dir_all(dir.join("d")).unwrap();
+    fs::write(dir.join("d/u.txt"), "u\n").unwrap();
+    fs::write(dir.join("d/s.txt"), "s\n").unwrap();
+    git(&dir, &["add", "d/s.txt"]);
+    assert!(discard(&dir, "d/", true, &trash).is_err());
+    // 추적 파일을 untracked 로 요청
+    fs::write(dir.join("a.txt"), "two\n").unwrap();
+    assert!(discard(&dir, "a.txt", true, &trash).is_err());
+    // 저장소 밖 경로
+    assert!(discard(&dir, "../x", true, &trash).is_err());
+    assert!(discard(&dir, "/etc/hosts", false, &trash).is_err());
+    assert!(!bin.exists(), "nothing may be trashed");
+    assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "two\n");
+}
+
+#[test]
+fn discard_refuses_conflicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, bin) = (tmp.path().join("r"), tmp.path().join("bin"));
+    init(&dir);
+    fs::write(dir.join("a.txt"), "base\n").unwrap();
+    commit_all(&dir, "init");
+    git(&dir, &["switch", "-q", "-c", "other"]);
+    fs::write(dir.join("a.txt"), "other\n").unwrap();
+    commit_all(&dir, "other");
+    git(&dir, &["switch", "-q", "main"]);
+    fs::write(dir.join("a.txt"), "main\n").unwrap();
+    commit_all(&dir, "main");
+    let out = Command::new("git")
+        .args(["merge", "-q", "other"])
+        .current_dir(&dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "T")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "T")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "merge should conflict");
+    let err = discard(&dir, "a.txt", false, &fake_trash(&bin)).unwrap_err();
+    assert!(err.to_string().contains("conflict"), "{err}");
+    assert!(!bin.exists());
+}

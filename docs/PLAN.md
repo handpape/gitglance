@@ -61,6 +61,15 @@
 - [x] Branches / Commits / Stash 탭 완성
 - [ ] Homebrew tap 배포
 
+## 7단계 — 변경 버리기 · 일괄 pull · --check
+- [ ] `x` (상세 Unstaged) 선택 파일 변경 버리기: 확인 팝업 → 휴지통으로 옮기고 추적 파일은 index 에서 되살림, 실행 직전 상태 재확인
+- [ ] `F` 일괄 pull 팝업 (`git pull --ff-only --no-rebase`), 진행 표시, Log
+- [ ] `--check`: 손봐야 할 저장소 목록 + 종료 코드 2
+- [ ] 테스트: 임시 저장소에서 discard(수정·삭제·untracked 파일·폴더·staged 유지·상태 바뀐 경우 거부), 로컬 bare 원격으로 ff pull 성공·갈라짐 실패, `--check` 출력·종료 코드
+- [ ] 도움말·README·DESIGN 키 목록 갱신
+
+완료 조건: 임시 저장소에서 실제 TUI 로 `x` 가 파일을 휴지통으로 보내고 되살림, `F` 가 뒤처진 저장소를 fast-forward, `--check` 종료 코드가 상태대로.
+
 ## 결정 기록
 - (예) 2026-12-xx: diff 줄 수는 선택 저장소만 계산 — 30개 전체 계산 시 2.3초 걸려서.
 - 2026-12-04: 폴더가 이미 있어서 `cargo new` 대신 `cargo init` 사용 (git 저장소도 같이 만들어짐). edition 은 기본값 2024 대신 CLAUDE.md 대로 2021.

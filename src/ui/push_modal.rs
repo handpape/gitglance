@@ -101,11 +101,11 @@ fn row_line(r: &PushRow, selected: bool, width: usize, spinner: usize) -> Line<'
             ),
             None => Span::styled("⊘ set up", Style::new().fg(theme::UNPUSHED)),
         },
-        PushState::Pushing => Span::styled(
+        PushState::Running => Span::styled(
             format!("{} pushing…", SPINNER[spinner % SPINNER.len()]),
             Style::new().fg(theme::ACCENT),
         ),
-        PushState::Pushed => Span::styled("✓ pushed", Style::new().fg(theme::CLEAN)),
+        PushState::Done => Span::styled("✓ pushed", Style::new().fg(theme::CLEAN)),
         PushState::Failed(e) => Span::styled(
             truncate(&format!("✗ {e}"), 24),
             Style::new().fg(theme::DELETE),
