@@ -1,10 +1,17 @@
 //! `--demo` 데이터 — DESIGN.md 8장 + 시안(Main.dc.html)과 같게 유지한다.
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::{
     app::{App, LogEntry, LogKind},
-    scan::repo::{BranchInfo, CommitInfo, FileChange, RepoInfo, UnixTime},
+    scan::{
+        detail::{DiffLine, DiffLineKind},
+        repo::{BranchInfo, CommitInfo, FileChange, RepoInfo, UnixTime},
+    },
+    worker::Scanner,
 };
 
 /// 데모의 "지금". 화면은 상대 시간만 보여서 값 자체는 중요하지 않다.
@@ -119,7 +126,7 @@ pub fn repos() -> Vec<RepoInfo> {
     );
     keybar.unpushed_commits = vec![
         commit("a3f9c21", "feat: touch id unlock", 3 * H, 3),
-        commit("91be0d4", "refactor: split vault module", 5 * H, 4),
+        commit("91be0d4", "refactor: split vault module", 5 * H, 5),
     ];
     keybar
         .branches
@@ -370,4 +377,90 @@ pub fn app() -> App {
         LogKind::Success,
     ));
     app
+}
+
+fn line(kind: DiffLineKind, old_no: Option<u32>, new_no: Option<u32>, text: &str) -> DiffLine {
+    DiffLine {
+        kind,
+        old_no,
+        new_no,
+        text: text.into(),
+    }
+}
+
+/// 데모 diff — keybar `src/vault.rs` 는 시안(Detail.dc.html)과 같게.
+pub fn file_diff(file: &str) -> Vec<DiffLine> {
+    use DiffLineKind::*;
+    let ctx = |o, n, t| line(Context, Some(o), Some(n), t);
+    match file {
+        "src/vault.rs" => vec![
+            line(Hunk, None, None, "@@ -42,7 +42,11 @@ impl Vault {"),
+            ctx(42, 42, "    pub fn unlock(&mut self) -> Result<()> {"),
+            line(Del, Some(43), None, "        let key = prompt_password()?;"),
+            line(
+                Add,
+                None,
+                Some(43),
+                r#"        let key = match touch_id::authenticate("Unlock Keybar") {"#,
+            ),
+            line(Add, None, Some(44), "            Ok(k) => k,"),
+            line(
+                Add,
+                None,
+                Some(45),
+                "            Err(_) => prompt_password()?,",
+            ),
+            line(Add, None, Some(46), "        };"),
+            ctx(44, 47, "        self.open(&key)"),
+            ctx(45, 48, "    }"),
+            ctx(46, 49, ""),
+            ctx(47, 50, "    pub fn lock(&mut self) {"),
+            ctx(48, 51, "        self.key.zeroize();"),
+            ctx(49, 52, "    }"),
+        ],
+        "Cargo.toml" => vec![
+            line(Hunk, None, None, "@@ -9,6 +9,7 @@ [dependencies]"),
+            ctx(9, 9, r#"anyhow = "1""#),
+            ctx(10, 10, r#"keyring = "3""#),
+            line(Add, None, Some(11), r#"touch-id = "0.3""#),
+            ctx(11, 12, r#"zeroize = "1""#),
+        ],
+        "notes.md" => vec![
+            line(Meta, None, None, "new file"),
+            line(Add, None, Some(1), "# notes"),
+            line(
+                Add,
+                None,
+                Some(2),
+                "- touch id fallback when the sensor is busy",
+            ),
+        ],
+        _ => vec![line(
+            Meta,
+            None,
+            None,
+            "demo data has no diff for this file",
+        )],
+    }
+}
+
+/// 데모용 백엔드: git 을 읽지 않고, 쓰기는 거부한다.
+pub fn scanner() -> Scanner {
+    Scanner {
+        discover: Arc::new(Vec::new),
+        collect: Arc::new(|p: &Path| {
+            repos()
+                .into_iter()
+                .find(|r| r.path == p)
+                .unwrap_or_default()
+        }),
+        load_detail: Arc::new(|p: &Path| {
+            repos()
+                .into_iter()
+                .find(|r| r.path == p)
+                .ok_or_else(|| "not a demo repository".to_string())
+        }),
+        diff: Arc::new(|_: &Path, file: &str, _: bool| Ok(file_diff(file))),
+        toggle: Arc::new(|_: &Path, _: &str, _: bool| Err("demo mode is read-only".to_string())),
+    }
 }

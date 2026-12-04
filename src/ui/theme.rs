@@ -1,8 +1,5 @@
 //! 색 상수 — DESIGN.md 1장 팔레트. 다른 파일에서 hex 를 하드코딩하지 않는다.
 
-// ADD_BG·DEL_BG·TEXT_STRONG 등은 3단계(상세 화면)에서 쓰인다. 그때 이 allow 를 지운다.
-#![allow(dead_code)]
-
 use ratatui::style::Color;
 
 use crate::{app::LogKind, scan::status::Status};
@@ -39,6 +36,12 @@ pub const DELETE: Color = Color::Rgb(0xF0, 0x71, 0x78);
 pub const ADD_BG: Color = Color::Rgb(0x14, 0x24, 0x1A);
 /// diff 삭제 줄 배경
 pub const DEL_BG: Color = Color::Rgb(0x2A, 0x15, 0x19);
+/// diff hunk 헤더 배경 (시안 Detail.dc.html)
+pub const HUNK_BG: Color = Color::Rgb(0x12, 0x1A, 0x24);
+/// diff 추가 줄 번호 (시안)
+pub const ADD_GUTTER: Color = Color::Rgb(0x3F, 0x6B, 0x45);
+/// diff 삭제 줄 번호 (시안)
+pub const DEL_GUTTER: Color = Color::Rgb(0x7A, 0x3A, 0x44);
 
 /// STATUS 칸 색
 pub fn status_color(status: Status) -> Color {

@@ -26,7 +26,7 @@ use crate::{
     action::Action,
     app::{App, Sort},
     config::{Config, SortKey},
-    worker::{spawn_scan, Scanner},
+    worker::{spawn_job, spawn_scan, Scanner},
 };
 
 /// Tick 간격 (현재 시각·주기 재스캔 판정)
@@ -58,17 +58,17 @@ fn main() -> Result<()> {
         // 에러면 anyhow 가 메시지를 찍고 종료 코드 1.
         return run_json(&cli);
     }
-    let (app, scanner) = if cli.demo {
-        (demo::app(), None)
+    let (app, scanner, live) = if cli.demo {
+        (demo::app(), demo::scanner(), false)
     } else {
         // 설정·루트 오류는 TUI 를 띄우기 전에 종료 코드 1 로.
         let (app, scanner) = live_setup(&cli)?;
-        (app, Some(scanner))
+        (app, scanner, true)
     };
 
     // ratatui::init 은 raw mode + alternate screen 을 켜고, 패닉 시 터미널을 복구하는 훅을 설치한다.
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, app, scanner);
+    let result = run(&mut terminal, app, scanner, live);
     // 에러로 빠져나와도 반드시 복구.
     ratatui::restore();
     result
@@ -120,13 +120,30 @@ fn live_setup(cli: &Cli) -> Result<(App, Scanner)> {
     let scanner = Scanner {
         // 루트가 스캔 사이에 사라지면 빈 목록 (행이 모두 빠진다)
         discover: Arc::new(move || scan::discover(&roots, &opts).unwrap_or_default()),
-        // 한 저장소에서 패닉이 나도 그 행만 error
-        collect: Arc::new(|p: &Path| {
-            std::panic::catch_unwind(|| scan::repo::collect(p))
-                .unwrap_or_else(|_| scan::repo::error_info(p, "panic while reading repository"))
+        collect: Arc::new(collect_safe),
+        load_detail: Arc::new(|p: &Path| {
+            let mut info = collect_safe(p);
+            if let Some(e) = &info.error {
+                return Err(e.clone());
+            }
+            scan::detail::fill_detail(&mut info, chrono::Local::now().timestamp())
+                .map_err(|e| e.to_string())?;
+            Ok(info)
+        }),
+        diff: Arc::new(|repo: &Path, file: &str, staged: bool| {
+            scan::detail::file_diff(repo, file, staged).map_err(|e| e.to_string())
+        }),
+        toggle: Arc::new(|repo: &Path, file: &str, staged: bool| {
+            scan::detail::toggle_stage(repo, file, staged).map_err(|e| e.to_string())
         }),
     };
     Ok((app, scanner))
+}
+
+/// 한 저장소에서 패닉이 나도 그 행만 error
+fn collect_safe(p: &Path) -> scan::repo::RepoInfo {
+    std::panic::catch_unwind(|| scan::repo::collect(p))
+        .unwrap_or_else(|_| scan::repo::error_info(p, "panic while reading repository"))
 }
 
 fn tick() -> Action {
@@ -137,23 +154,27 @@ fn tick() -> Action {
     }
 }
 
-/// 데모(scanner 없음)는 시각을 고정해서 시안과 같은 화면을 유지한다.
-fn run(terminal: &mut DefaultTerminal, mut app: App, scanner: Option<Scanner>) -> Result<()> {
+/// 데모(`live` 아님)는 시각을 고정해서 시안과 같은 화면을 유지한다.
+fn run(terminal: &mut DefaultTerminal, mut app: App, scanner: Scanner, live: bool) -> Result<()> {
     // 디버그 빌드 전용: 패닉 시 터미널 복구 확인용.
     let debug_panic = cfg!(debug_assertions) && std::env::var_os("GITGLANCE_DEBUG_PANIC").is_some();
     let (tx, rx) = mpsc::channel();
     let mut last_tick: Option<Instant> = None;
 
     while !app.should_quit {
-        if scanner.is_some() && last_tick.is_none_or(|t| t.elapsed() >= TICK) {
+        if live && last_tick.is_none_or(|t| t.elapsed() >= TICK) {
             app.update(tick());
             last_tick = Some(Instant::now());
         }
         if app.scan_requested {
-            if let Some(s) = &scanner {
-                spawn_scan(s.clone(), tx.clone());
-            }
+            spawn_scan(scanner.clone(), tx.clone());
             app.update(Action::ScanLaunched);
+        }
+        if !app.jobs.is_empty() {
+            for job in app.jobs.clone() {
+                spawn_job(job, scanner.clone(), tx.clone());
+            }
+            app.update(Action::JobsTaken);
         }
         while let Ok(action) = rx.try_recv() {
             app.update(action);
@@ -165,7 +186,7 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, scanner: Option<Scanner>) -
         }
         if event::poll(Duration::from_millis(50))? {
             if let Event::Key(key) = event::read()? {
-                if let Some(action) = Action::from_key(key, app.filter_input.is_some()) {
+                if let Some(action) = Action::from_key(key, app.key_context()) {
                     app.update(action);
                 }
             }

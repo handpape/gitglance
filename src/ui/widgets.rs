@@ -1,9 +1,11 @@
 //! 공통 위젯: 제목 달린 Block, 키 힌트 바, sparkline 문자열, 문자열 도우미.
 
 use ratatui::{
-    style::Style,
+    layout::{Constraint, Flex, Layout, Rect},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType},
+    widgets::{Block, BorderType, Clear, Padding, Paragraph},
+    Frame,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -11,7 +13,7 @@ use super::theme;
 use crate::scan::repo::UnixTime;
 
 /// 둥근 테두리 패널. 포커스면 ACCENT, 아니면 BORDER (제목은 TEXT).
-pub fn panel<'a>(title: &'a str, focused: bool) -> Block<'a> {
+pub fn panel(title: &str, focused: bool) -> Block<'static> {
     let (border, title_color) = if focused {
         (theme::ACCENT, theme::ACCENT)
     } else {
@@ -123,6 +125,82 @@ pub fn section_header(title: String, width: usize) -> Line<'static> {
         Span::raw(" "),
         Span::styled("─".repeat(rule), Style::new().fg(theme::BORDER)),
     ])
+}
+
+/// 뒤 화면을 흐리게 (팝업 아래)
+pub fn dim_background(frame: &mut Frame) {
+    let area = frame.area();
+    let buf = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buf[(x, y)];
+            cell.modifier.insert(Modifier::DIM);
+        }
+    }
+}
+
+/// 가운데 팝업 영역
+pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
+    let [v] = Layout::vertical([Constraint::Length(height.min(area.height))])
+        .flex(Flex::Center)
+        .areas(area);
+    let [h] = Layout::horizontal([Constraint::Length(width.min(area.width))])
+        .flex(Flex::Center)
+        .areas(v);
+    h
+}
+
+/// 확인 팝업: 제목, 본문 줄, `esc Cancel  ⏎ <verb>` 버튼.
+pub fn confirm_popup(frame: &mut Frame, title: &str, body: &[String], verb: &str, danger: bool) {
+    dim_background(frame);
+    let color = if danger {
+        theme::UNPUSHED
+    } else {
+        theme::ACCENT
+    };
+    let width = body
+        .iter()
+        .map(|l| l.width())
+        .chain([title.width() + 4, verb.width() + 24])
+        .max()
+        .unwrap_or(20)
+        .clamp(40, 72) as u16
+        + 4;
+    let height = body.len() as u16 + 5;
+    let area = centered(frame.area(), width, height);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(color))
+        .title(Span::styled(
+            format!(" {title} "),
+            Style::new().fg(color).add_modifier(Modifier::BOLD),
+        ))
+        .padding(Padding::horizontal(1));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let mut lines: Vec<Line> = vec![Line::raw("")];
+    lines.extend(
+        body.iter()
+            .map(|l| Line::styled(l.clone(), Style::new().fg(theme::TEXT))),
+    );
+    lines.push(Line::raw(""));
+    lines.push(
+        Line::from(vec![
+            key_badge("esc"),
+            Span::styled(" Cancel    ", Style::new().fg(theme::DIM)),
+            Span::styled(
+                format!(" ⏎  {verb} "),
+                Style::new()
+                    .fg(theme::BG)
+                    .bg(color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ])
+        .right_aligned(),
+    );
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 #[cfg(test)]

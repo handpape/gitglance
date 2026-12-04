@@ -6,12 +6,126 @@ use std::{
 };
 
 use crate::{
-    action::Action,
+    action::{Action, KeyContext},
     scan::{
-        repo::{RepoInfo, UnixTime},
+        detail::{DiffLine, DiffLineKind},
+        repo::{FileChange, RepoInfo, UnixTime},
         status::{self, Status},
     },
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Dashboard,
+    Detail,
+}
+
+/// 상세 화면 탭
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailTab {
+    Changes,
+    Branches,
+    Commits,
+    Stash,
+}
+
+impl DetailTab {
+    pub const ALL: [DetailTab; 4] = [
+        DetailTab::Changes,
+        DetailTab::Branches,
+        DetailTab::Commits,
+        DetailTab::Stash,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            DetailTab::Changes => "1 Changes",
+            DetailTab::Branches => "2 Branches",
+            DetailTab::Commits => "3 Commits",
+            DetailTab::Stash => "4 Stash",
+        }
+    }
+}
+
+/// 상세 화면 Changes 탭의 패널 (`⇥` 순환 순서)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Unstaged,
+    Staged,
+    Branches,
+    Diff,
+}
+
+impl Panel {
+    pub fn next(self) -> Self {
+        match self {
+            Panel::Unstaged => Panel::Staged,
+            Panel::Staged => Panel::Branches,
+            Panel::Branches => Panel::Diff,
+            Panel::Diff => Panel::Unstaged,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Panel::Unstaged => Panel::Diff,
+            Panel::Staged => Panel::Unstaged,
+            Panel::Branches => Panel::Staged,
+            Panel::Diff => Panel::Branches,
+        }
+    }
+}
+
+/// 지금 보여주는 diff
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffView {
+    pub file: String,
+    pub staged: bool,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DetailState {
+    pub path: PathBuf,
+    pub tab: DetailTab,
+    pub focus: Panel,
+    /// diff 를 보여줄 파일 목록 (마지막으로 포커스한 Unstaged/Staged)
+    pub file_panel: Panel,
+    pub unstaged_sel: usize,
+    pub staged_sel: usize,
+    pub branch_sel: usize,
+    pub diff_scroll: usize,
+    pub diff: Option<DiffView>,
+}
+
+/// worker 에 맡길 일. main 이 꺼내서 스레드로 실행하고 결과를 Action 으로 돌려준다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    /// collect + 상세 정보(줄 수·14일 활동) 계산
+    LoadDetail(PathBuf),
+    LoadDiff {
+        repo: PathBuf,
+        file: String,
+        staged: bool,
+    },
+    ToggleStage {
+        repo: PathBuf,
+        file: String,
+        staged: bool,
+    },
+}
+
+/// 확인 팝업. ⏎ 면 `job` 실행.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confirm {
+    pub title: String,
+    pub lines: Vec<String>,
+    /// 버튼 라벨, 예: `Stage`
+    pub verb: String,
+    /// 위험 작업이면 UNPUSHED 테두리
+    pub danger: bool,
+    pub job: Job,
+}
 
 /// Log 에 메모리로 유지하는 최대 개수 (SPEC 5장)
 pub const LOG_CAPACITY: usize = 50;
@@ -119,6 +233,19 @@ pub struct App {
     /// 이번 스캔 결과를 Log 에 남길지 (시작·`r` 만. 주기 재스캔은 조용히)
     scan_verbose: bool,
     scan_seen: HashSet<PathBuf>,
+    pub screen: Screen,
+    pub detail: Option<DetailState>,
+    pub confirm: Option<Confirm>,
+    /// main 이 꺼내 갈 일
+    pub jobs: Vec<Job>,
+    /// LoadDetail 이 진행 중인 저장소
+    detail_pending: HashSet<PathBuf>,
+    /// LoadDetail 이 실패한 저장소 (다음 스캔까지 다시 시도 안 함)
+    detail_failed: HashSet<PathBuf>,
+    /// 스캔으로 다시 읽혀서 상세 정보를 새로 계산해야 하는 저장소
+    detail_stale: HashSet<PathBuf>,
+    /// 요청해 둔 diff (repo, file, staged)
+    diff_pending: Option<(PathBuf, String, bool)>,
 }
 
 impl Default for App {
@@ -144,6 +271,14 @@ impl Default for App {
             scan_requested: false,
             scan_verbose: false,
             scan_seen: HashSet::new(),
+            screen: Screen::Dashboard,
+            detail: None,
+            confirm: None,
+            jobs: Vec::new(),
+            detail_pending: HashSet::new(),
+            detail_failed: HashSet::new(),
+            detail_stale: HashSet::new(),
+            diff_pending: None,
         }
     }
 }
@@ -257,9 +392,197 @@ impl App {
         });
     }
 
+    /// 키 해석 문맥
+    pub fn key_context(&self) -> KeyContext {
+        if self.confirm.is_some() {
+            KeyContext::Confirm
+        } else if self.filter_input.is_some() {
+            KeyContext::Filter
+        } else if self.screen == Screen::Detail {
+            KeyContext::Detail
+        } else {
+            KeyContext::Dashboard
+        }
+    }
+
+    /// 상세 화면에 열린 저장소
+    pub fn detail_repo(&self) -> Option<&RepoInfo> {
+        let d = self.detail.as_ref()?;
+        self.repos.iter().find(|r| r.path == d.path)
+    }
+
+    /// 상세 화면에서 diff 대상 파일: (파일, staged 여부)
+    pub fn current_file(&self) -> Option<(&FileChange, bool)> {
+        let d = self.detail.as_ref()?;
+        let r = self.detail_repo()?;
+        match d.file_panel {
+            Panel::Staged => r.staged.get(d.staged_sel).map(|f| (f, true)),
+            _ => r.unstaged.get(d.unstaged_sel).map(|f| (f, false)),
+        }
+    }
+
+    /// 상세 정보를 계산할 저장소: 상세 화면이면 그 저장소, 대시보드면 선택된 저장소
+    fn detail_target(&self) -> Option<PathBuf> {
+        match self.screen {
+            Screen::Detail => self.detail.as_ref().map(|d| d.path.clone()),
+            Screen::Dashboard => self.selected_repo().map(|r| r.path.clone()),
+        }
+    }
+
+    fn open_detail(&mut self) {
+        let Some(r) = self.selected_repo() else {
+            return;
+        };
+        let file_panel = if r.unstaged.is_empty() && !r.staged.is_empty() {
+            Panel::Staged
+        } else {
+            Panel::Unstaged
+        };
+        self.detail = Some(DetailState {
+            path: r.path.clone(),
+            tab: DetailTab::Changes,
+            focus: file_panel,
+            file_panel,
+            unstaged_sel: 0,
+            staged_sel: 0,
+            branch_sel: 0,
+            diff_scroll: 0,
+            diff: None,
+        });
+        self.screen = Screen::Detail;
+    }
+
+    /// 상세 화면의 선택 값을 목록 길이에 맞춘다.
+    fn clamp_detail(&mut self) {
+        let lens = self
+            .detail_repo()
+            .map(|r| (r.unstaged.len(), r.staged.len(), r.branches.len()));
+        let (Some(d), Some((u, st, b))) = (self.detail.as_mut(), lens) else {
+            return;
+        };
+        d.unstaged_sel = d.unstaged_sel.min(u.saturating_sub(1));
+        d.staged_sel = d.staged_sel.min(st.saturating_sub(1));
+        d.branch_sel = d.branch_sel.min(b.saturating_sub(1));
+        // 보던 목록이 비면 다른 목록으로
+        if d.file_panel == Panel::Unstaged && u == 0 && st > 0 {
+            d.file_panel = Panel::Staged;
+        } else if d.file_panel == Panel::Staged && st == 0 && u > 0 {
+            d.file_panel = Panel::Unstaged;
+        }
+    }
+
+    /// 상세 화면에서 위아래 이동. `delta` 는 -1/+1, `to` 는 처음/끝으로 점프.
+    fn move_detail(&mut self, delta: isize, to: Option<bool>) {
+        let lens = self
+            .detail_repo()
+            .map(|r| (r.unstaged.len(), r.staged.len(), r.branches.len()));
+        let diff_len = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.diff.as_ref())
+            .map_or(0, |v| v.lines.len());
+        let (Some(d), Some((u, st, b))) = (self.detail.as_mut(), lens) else {
+            return;
+        };
+        let (sel, len) = match d.focus {
+            Panel::Unstaged => (&mut d.unstaged_sel, u),
+            Panel::Staged => (&mut d.staged_sel, st),
+            Panel::Branches => (&mut d.branch_sel, b),
+            Panel::Diff => (&mut d.diff_scroll, diff_len),
+        };
+        let last = len.saturating_sub(1);
+        *sel = match to {
+            Some(true) => 0,
+            Some(false) => last,
+            None => sel.saturating_add_signed(delta).min(last),
+        };
+    }
+
+    /// 선택한 파일 stage 토글 확인 팝업
+    fn ask_toggle_stage(&mut self) {
+        let Some(d) = &self.detail else { return };
+        if !matches!(d.focus, Panel::Unstaged | Panel::Staged) {
+            return;
+        }
+        let repo = d.path.clone();
+        let Some((file, staged)) = self.current_file() else {
+            return;
+        };
+        let (title, verb) = if staged {
+            ("Unstage file", "Unstage")
+        } else {
+            ("Stage file", "Stage")
+        };
+        self.confirm = Some(Confirm {
+            title: title.into(),
+            lines: vec![file.path.clone()],
+            verb: verb.into(),
+            danger: false,
+            job: Job::ToggleStage {
+                repo,
+                file: file.path.clone(),
+                staged,
+            },
+        });
+    }
+
+    /// 상태를 보고 필요한 백그라운드 일을 큐에 넣는다 (update 끝에서 호출).
+    fn ensure_jobs(&mut self) {
+        if let Some(path) = self.detail_target() {
+            let needs = self
+                .repos
+                .iter()
+                .find(|r| r.path == path)
+                .is_some_and(|r| r.error.is_none() && r.activity_14d.is_none())
+                || self.detail_stale.contains(&path);
+            if needs && !self.detail_pending.contains(&path) && !self.detail_failed.contains(&path)
+            {
+                self.detail_stale.remove(&path);
+                self.detail_pending.insert(path.clone());
+                self.jobs.push(Job::LoadDetail(path));
+            }
+        }
+
+        if self.screen != Screen::Detail {
+            return;
+        }
+        let want = self
+            .current_file()
+            .map(|(f, staged)| (f.path.clone(), staged));
+        let Some(d) = self.detail.as_mut() else {
+            return;
+        };
+        match want {
+            None => d.diff = None,
+            Some((file, staged)) => {
+                let shown = d
+                    .diff
+                    .as_ref()
+                    .is_some_and(|v| v.file == file && v.staged == staged);
+                let key = (d.path.clone(), file.clone(), staged);
+                if !shown && self.diff_pending.as_ref() != Some(&key) {
+                    self.diff_pending = Some(key);
+                    self.jobs.push(Job::LoadDiff {
+                        repo: d.path.clone(),
+                        file,
+                        staged,
+                    });
+                }
+            }
+        }
+    }
+
     /// 상태 변경은 이 함수 하나로만 한다.
     pub fn update(&mut self, action: Action) {
+        self.apply(action);
+        self.ensure_jobs();
+    }
+
+    fn apply(&mut self, action: Action) {
         let was_g = std::mem::take(&mut self.pending_g);
+        if self.screen == Screen::Detail && self.apply_detail(&action, was_g) {
+            return;
+        }
         let len = self.visible().len();
         let row = self.selected_row().unwrap_or(0);
         match action {
@@ -329,11 +652,92 @@ impl App {
                     }
                 }
                 self.scan_seen.insert(info.path.clone());
+                let mut info = *info;
+                self.detail_failed.remove(&info.path);
                 match self.repos.iter_mut().find(|r| r.path == info.path) {
-                    Some(slot) => *slot = *info,
-                    None => self.repos.push(*info),
+                    Some(slot) => {
+                        // 상세 정보는 비싸서 스캔이 안 채운다. 새로 계산될 때까지 이전 값을 유지.
+                        if slot.activity_14d.is_some() {
+                            carry_detail(slot, &mut info);
+                            self.detail_stale.insert(info.path.clone());
+                        }
+                        *slot = info;
+                    }
+                    None => self.repos.push(info),
                 }
             }
+            Action::OpenDetail => self.open_detail(),
+            Action::JobsTaken => self.jobs.clear(),
+            Action::ConfirmYes => {
+                if let Some(c) = self.confirm.take() {
+                    self.jobs.push(c.job);
+                }
+            }
+            Action::ConfirmNo => self.confirm = None,
+            Action::DetailLoaded { path, result } => {
+                self.detail_pending.remove(&path);
+                match result {
+                    Ok(info) => {
+                        if let Some(slot) = self.repos.iter_mut().find(|r| r.path == path) {
+                            *slot = *info;
+                        }
+                        // 파일 내용이 바뀌었을 수 있으니 diff 도 다시
+                        if let Some(d) = self.detail.as_mut().filter(|d| d.path == path) {
+                            if let Some(v) = &mut d.diff {
+                                v.lines.clear();
+                                v.file.clear();
+                            }
+                        }
+                        self.clamp_detail();
+                    }
+                    Err(e) => {
+                        self.detail_failed.insert(path.clone());
+                        let name = repo_name(&path);
+                        self.log_now(&name, e, LogKind::Error);
+                    }
+                }
+            }
+            Action::DiffLoaded {
+                repo,
+                file,
+                staged,
+                result,
+            } => {
+                if self.diff_pending.as_ref() != Some(&(repo.clone(), file.clone(), staged)) {
+                    return;
+                }
+                self.diff_pending = None;
+                let lines = result.unwrap_or_else(|e| {
+                    vec![DiffLine {
+                        kind: DiffLineKind::Meta,
+                        old_no: None,
+                        new_no: None,
+                        text: e,
+                    }]
+                });
+                if let Some(d) = self.detail.as_mut().filter(|d| d.path == repo) {
+                    let same_file = d.diff.as_ref().is_some_and(|v| v.file == file);
+                    if !same_file {
+                        d.diff_scroll = 0;
+                    }
+                    d.diff = Some(DiffView {
+                        file,
+                        staged,
+                        lines,
+                    });
+                }
+            }
+            Action::JobFailed { repo, message } => {
+                let name = repo_name(&repo);
+                self.log_now(&name, message, LogKind::Error);
+            }
+            // 상세 화면 전용 키는 대시보드에서 무시
+            Action::Back
+            | Action::NextPanel
+            | Action::PrevPanel
+            | Action::SetDetailTab(_)
+            | Action::ScrollDiff(_)
+            | Action::ToggleStage => {}
             Action::ScanFinished { millis } => {
                 self.scanning = None;
                 let seen = std::mem::take(&mut self.scan_seen);
@@ -350,6 +754,86 @@ impl App {
             }
         }
     }
+}
+
+impl App {
+    /// 상세 화면에서 처리한 Action 이면 true. 나머지(Quit, 백그라운드 결과 등)는 공통 처리로.
+    fn apply_detail(&mut self, action: &Action, was_g: bool) -> bool {
+        match action {
+            Action::Back | Action::ClearFilter => {
+                self.screen = Screen::Dashboard;
+                self.detail = None;
+                self.diff_pending = None;
+            }
+            Action::MoveUp => self.move_detail(-1, None),
+            Action::MoveDown => self.move_detail(1, None),
+            Action::PressG => {
+                if was_g {
+                    self.move_detail(0, Some(true));
+                } else {
+                    self.pending_g = true;
+                }
+            }
+            Action::MoveBottom => self.move_detail(0, Some(false)),
+            Action::ScrollDiff(n) => {
+                let len = self
+                    .detail
+                    .as_ref()
+                    .and_then(|d| d.diff.as_ref())
+                    .map_or(0, |v| v.lines.len());
+                if let Some(d) = self.detail.as_mut() {
+                    d.diff_scroll = d
+                        .diff_scroll
+                        .saturating_add_signed(*n as isize)
+                        .min(len.saturating_sub(1));
+                }
+            }
+            Action::NextPanel | Action::PrevPanel => {
+                if let Some(d) = self.detail.as_mut() {
+                    d.focus = if *action == Action::NextPanel {
+                        d.focus.next()
+                    } else {
+                        d.focus.prev()
+                    };
+                    if matches!(d.focus, Panel::Unstaged | Panel::Staged) {
+                        d.file_panel = d.focus;
+                    }
+                }
+            }
+            Action::SetDetailTab(tab) => {
+                if let Some(d) = self.detail.as_mut() {
+                    d.tab = *tab;
+                }
+            }
+            Action::ToggleStage => self.ask_toggle_stage(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn repo_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// 스캔이 안 채우는 상세 필드(줄 수·14일 활동)를 이전 값에서 옮긴다.
+fn carry_detail(old: &RepoInfo, new: &mut RepoInfo) {
+    new.activity_14d = old.activity_14d.clone();
+    let carry = |old_list: &[FileChange], new_list: &mut [FileChange]| {
+        for f in new_list {
+            if let Some(o) = old_list
+                .iter()
+                .find(|o| o.path == f.path && o.code == f.code)
+            {
+                f.additions = o.additions;
+                f.deletions = o.deletions;
+            }
+        }
+    };
+    carry(&old.staged, &mut new.staged);
+    carry(&old.unstaged, &mut new.unstaged);
 }
 
 #[cfg(test)]

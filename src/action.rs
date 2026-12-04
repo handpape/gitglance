@@ -2,7 +2,26 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::{app::Tab, scan::repo::RepoInfo, scan::repo::UnixTime};
+use std::path::PathBuf;
+
+use crate::{
+    app::{DetailTab, Tab},
+    scan::{
+        detail::DiffLine,
+        repo::{RepoInfo, UnixTime},
+    },
+};
+
+/// 키를 해석하는 문맥 (같은 키도 화면마다 뜻이 다르다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyContext {
+    Dashboard,
+    /// `/` 이름 필터 입력 중
+    Filter,
+    Detail,
+    /// 확인 팝업
+    Confirm,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -39,19 +58,59 @@ pub enum Action {
     ScanFinished {
         millis: u64,
     },
+
+    // ── 상세 화면 ──
+    /// `⏎` 선택 저장소 상세 열기
+    OpenDetail,
+    /// `esc` 대시보드로
+    Back,
+    NextPanel,
+    PrevPanel,
+    SetDetailTab(DetailTab),
+    /// diff 스크롤 (PgUp/PgDn)
+    ScrollDiff(i32),
+    /// `space` stage/unstage (확인 팝업)
+    ToggleStage,
+
+    // ── 확인 팝업 ──
+    ConfirmYes,
+    ConfirmNo,
+
+    // ── 백그라운드 일 ──
+    /// main 이 `App.jobs` 를 꺼내 갔음
+    JobsTaken,
+    DetailLoaded {
+        path: PathBuf,
+        result: Result<Box<RepoInfo>, String>,
+    },
+    DiffLoaded {
+        repo: PathBuf,
+        file: String,
+        staged: bool,
+        result: Result<Vec<DiffLine>, String>,
+    },
+    JobFailed {
+        repo: PathBuf,
+        message: String,
+    },
 }
 
 impl Action {
-    /// 키 입력을 Action 으로. `filtering` 이면 `/` 이름 필터 입력 중.
-    pub fn from_key(key: KeyEvent, filtering: bool) -> Option<Self> {
+    /// 키 입력을 Action 으로. 해당 없는 키는 None.
+    pub fn from_key(key: KeyEvent, ctx: KeyContext) -> Option<Self> {
         if key.kind != KeyEventKind::Press {
             return None;
         }
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Some(Action::Quit);
         }
-        if filtering {
-            return match key.code {
+        match ctx {
+            KeyContext::Confirm => match key.code {
+                KeyCode::Enter | KeyCode::Char('y') => Some(Action::ConfirmYes),
+                KeyCode::Esc | KeyCode::Char('n') => Some(Action::ConfirmNo),
+                _ => None,
+            },
+            KeyContext::Filter => match key.code {
                 KeyCode::Enter => Some(Action::FilterConfirm),
                 KeyCode::Esc => Some(Action::FilterCancel),
                 KeyCode::Backspace => Some(Action::FilterBackspace),
@@ -59,23 +118,43 @@ impl Action {
                     Some(Action::FilterChar(c))
                 }
                 _ => None,
-            };
-        }
-        match key.code {
-            KeyCode::Char('q') => Some(Action::Quit),
-            KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
-            KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
-            KeyCode::Char('g') => Some(Action::PressG),
-            KeyCode::Char('G') => Some(Action::MoveBottom),
-            KeyCode::Char('1') => Some(Action::SetTab(Tab::All)),
-            KeyCode::Char('2') => Some(Action::SetTab(Tab::Dirty)),
-            KeyCode::Char('3') => Some(Action::SetTab(Tab::Unpushed)),
-            KeyCode::Char('4') => Some(Action::SetTab(Tab::Stale)),
-            KeyCode::Char('s') => Some(Action::CycleSort),
-            KeyCode::Char('/') => Some(Action::StartFilter),
-            KeyCode::Esc => Some(Action::ClearFilter),
-            KeyCode::Char('r') => Some(Action::Rescan),
-            _ => None,
+            },
+            KeyContext::Detail => match key.code {
+                KeyCode::Char('q') => Some(Action::Quit),
+                KeyCode::Esc => Some(Action::Back),
+                KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
+                KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
+                KeyCode::Char('g') => Some(Action::PressG),
+                KeyCode::Char('G') => Some(Action::MoveBottom),
+                KeyCode::Tab => Some(Action::NextPanel),
+                KeyCode::BackTab => Some(Action::PrevPanel),
+                KeyCode::PageDown => Some(Action::ScrollDiff(10)),
+                KeyCode::PageUp => Some(Action::ScrollDiff(-10)),
+                KeyCode::Char(' ') => Some(Action::ToggleStage),
+                KeyCode::Char('1') => Some(Action::SetDetailTab(DetailTab::Changes)),
+                KeyCode::Char('2') => Some(Action::SetDetailTab(DetailTab::Branches)),
+                KeyCode::Char('3') => Some(Action::SetDetailTab(DetailTab::Commits)),
+                KeyCode::Char('4') => Some(Action::SetDetailTab(DetailTab::Stash)),
+                KeyCode::Char('r') => Some(Action::Rescan),
+                _ => None,
+            },
+            KeyContext::Dashboard => match key.code {
+                KeyCode::Char('q') => Some(Action::Quit),
+                KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
+                KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
+                KeyCode::Char('g') => Some(Action::PressG),
+                KeyCode::Char('G') => Some(Action::MoveBottom),
+                KeyCode::Char('1') => Some(Action::SetTab(Tab::All)),
+                KeyCode::Char('2') => Some(Action::SetTab(Tab::Dirty)),
+                KeyCode::Char('3') => Some(Action::SetTab(Tab::Unpushed)),
+                KeyCode::Char('4') => Some(Action::SetTab(Tab::Stale)),
+                KeyCode::Char('s') => Some(Action::CycleSort),
+                KeyCode::Char('/') => Some(Action::StartFilter),
+                KeyCode::Esc => Some(Action::ClearFilter),
+                KeyCode::Char('r') => Some(Action::Rescan),
+                KeyCode::Enter => Some(Action::OpenDetail),
+                _ => None,
+            },
         }
     }
 }
@@ -92,25 +171,31 @@ mod tests {
     fn q_and_ctrl_c_quit() {
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(
-            Action::from_key(key(KeyCode::Char('q')), false),
+            Action::from_key(key(KeyCode::Char('q')), KeyContext::Dashboard),
             Some(Action::Quit)
         );
-        assert_eq!(Action::from_key(ctrl_c, false), Some(Action::Quit));
-        assert_eq!(Action::from_key(ctrl_c, true), Some(Action::Quit));
+        assert_eq!(
+            Action::from_key(ctrl_c, KeyContext::Dashboard),
+            Some(Action::Quit)
+        );
+        assert_eq!(
+            Action::from_key(ctrl_c, KeyContext::Filter),
+            Some(Action::Quit)
+        );
     }
 
     #[test]
     fn filtering_turns_letters_into_input() {
         assert_eq!(
-            Action::from_key(key(KeyCode::Char('q')), true),
+            Action::from_key(key(KeyCode::Char('q')), KeyContext::Filter),
             Some(Action::FilterChar('q'))
         );
         assert_eq!(
-            Action::from_key(key(KeyCode::Char('j')), true),
+            Action::from_key(key(KeyCode::Char('j')), KeyContext::Filter),
             Some(Action::FilterChar('j'))
         );
         assert_eq!(
-            Action::from_key(key(KeyCode::Esc), true),
+            Action::from_key(key(KeyCode::Esc), KeyContext::Filter),
             Some(Action::FilterCancel)
         );
     }
@@ -118,16 +203,49 @@ mod tests {
     #[test]
     fn navigation_keys() {
         assert_eq!(
-            Action::from_key(key(KeyCode::Char('j')), false),
+            Action::from_key(key(KeyCode::Char('j')), KeyContext::Dashboard),
             Some(Action::MoveDown)
         );
         assert_eq!(
-            Action::from_key(key(KeyCode::Up), false),
+            Action::from_key(key(KeyCode::Up), KeyContext::Dashboard),
             Some(Action::MoveUp)
         );
         assert_eq!(
-            Action::from_key(key(KeyCode::Char('3')), false),
+            Action::from_key(key(KeyCode::Char('3')), KeyContext::Dashboard),
             Some(Action::SetTab(Tab::Unpushed))
+        );
+    }
+
+    #[test]
+    fn same_key_differs_by_context() {
+        let space = key(KeyCode::Char(' '));
+        assert_eq!(
+            Action::from_key(space, KeyContext::Detail),
+            Some(Action::ToggleStage)
+        );
+        assert_eq!(Action::from_key(space, KeyContext::Dashboard), None);
+        let esc = key(KeyCode::Esc);
+        assert_eq!(
+            Action::from_key(esc, KeyContext::Detail),
+            Some(Action::Back)
+        );
+        assert_eq!(
+            Action::from_key(esc, KeyContext::Confirm),
+            Some(Action::ConfirmNo)
+        );
+        let enter = key(KeyCode::Enter);
+        assert_eq!(
+            Action::from_key(enter, KeyContext::Dashboard),
+            Some(Action::OpenDetail)
+        );
+        assert_eq!(
+            Action::from_key(enter, KeyContext::Confirm),
+            Some(Action::ConfirmYes)
+        );
+        // 팝업이 떠 있으면 q 로 종료되지 않는다
+        assert_eq!(
+            Action::from_key(key(KeyCode::Char('q')), KeyContext::Confirm),
+            None
         );
     }
 }
