@@ -50,6 +50,19 @@ gitglance --check ~/dev     # 손봐야 할 저장소만 출력 (있으면 종�
 옵션: `--depth N` (탐색 깊이), `--config PATH` (설정 파일).
 `NO_COLOR` 환경변수가 있으면 색 없이 기호만 씁니다.
 
+### 폴더별 제외 목록: `.gitglance-ignore`
+
+스캔하는 폴더에 `.gitglance-ignore` 파일을 두면, 거기 적힌 폴더(그 아래 전체)는 건너뜁니다.
+한 줄에 하나, 그 파일이 있는 폴더 기준 상대 경로이고 glob 을 쓸 수 있습니다 (`*` 는 한 단계, `**` 는 여러 단계).
+
+```
+# ~/dev/.gitglance-ignore
+old
+vendor/
+tmp-*
+**/archive
+```
+
 ## 설정
 
 `~/.config/gitglance/config.toml` (없으면 전부 기본값):
