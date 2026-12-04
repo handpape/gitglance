@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{Local, NaiveDate, TimeZone};
 use git2::{Diff, DiffOptions, IndexEntry, IndexTime, Patch, Repository, Sort};
 
-use super::repo::{RepoInfo, UnixTime};
+use super::repo::{CommitInfo, RepoInfo, UnixTime};
 
 /// diff 줄 종류. UI 색을 고르는 데 쓴다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,13 +227,18 @@ pub fn file_diff(repo_path: &Path, file: &str, staged: bool) -> Result<Vec<DiffL
         workdir_diff(&repo, Some(file))?
     };
 
+    diff_lines(&diff, false)
+}
+
+/// diff 전체를 DiffLine 목록으로. 파일이 여럿이거나 `always_path` 면 파일마다 경로 Meta 줄을 앞에 둔다.
+fn diff_lines(diff: &Diff<'_>, always_path: bool) -> Result<Vec<DiffLine>> {
     let n = diff.deltas().len();
     let mut out = Vec::new();
     for i in 0..n {
-        let Some(patch) = Patch::from_diff(&diff, i)? else {
+        let Some(patch) = Patch::from_diff(diff, i)? else {
             continue;
         };
-        if n > 1 {
+        if n > 1 || always_path {
             out.push(meta(delta_path(&patch.delta()).unwrap_or_default()));
         }
         if patch.delta().flags().is_binary() {
@@ -358,6 +363,148 @@ fn index_entry_from_tree(path: &str, id: git2::Oid, mode: i32) -> IndexEntry {
         flags_extended: 0,
         path: path.as_bytes().to_vec(),
     }
+}
+
+// ---------------------------------------------------------------------------
+// 6단계: 커밋, stash, 최근 커밋
+// ---------------------------------------------------------------------------
+
+/// stash 하나. `index` 는 `stash@{index}` 의 번호 (0 = 가장 최근).
+// 6단계 연결 때 지운다
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StashEntry {
+    pub index: usize,
+    pub message: String,
+    pub time: UnixTime,
+}
+
+/// staged(index) 내용으로 커밋하고 새 커밋의 7자리 해시를 돌려준다.
+///
+/// 메시지는 앞뒤 공백을 떼고 비면 Err. staged 변경이 없거나, 충돌이 남았거나, 병합·rebase 등
+/// 진행 중이면 Err. author/committer 는 저장소 설정(`user.name`/`user.email`). 첫 커밋도 지원.
+/// hook 은 실행하지 않는다 (git2).
+// 6단계 연결 때 지운다
+#[allow(dead_code)]
+pub fn commit(repo_path: &Path, message: &str) -> Result<String> {
+    let message = message.trim();
+    if message.is_empty() {
+        bail!("empty commit message");
+    }
+    let repo = open(repo_path)?;
+    if repo.is_bare() {
+        bail!("bare repository has no working tree");
+    }
+    let mut index = repo.index()?;
+    index.read(false)?;
+    if index.has_conflicts() {
+        bail!("resolve merge conflicts first");
+    }
+    if repo.state() != git2::RepositoryState::Clean {
+        // 병합 커밋(부모 둘)·rebase 계속은 git 으로 (여기서 부모 하나로 만들면 안 됨)
+        bail!("{:?} in progress, finish it with git", repo.state());
+    }
+
+    let parent = match repo.head() {
+        Ok(head) => Some(head.peel_to_commit()?),
+        Err(e)
+            if e.code() == git2::ErrorCode::UnbornBranch
+                || e.code() == git2::ErrorCode::NotFound =>
+        {
+            None
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let tree_id = index.write_tree()?;
+    let nothing_staged = match &parent {
+        Some(p) => p.tree_id() == tree_id,
+        None => index.is_empty(),
+    };
+    if nothing_staged {
+        bail!("nothing staged");
+    }
+
+    let sig = repo
+        .signature()
+        .map_err(|_| anyhow::anyhow!("set user.name and user.email in git config"))?;
+    let tree = repo.find_tree(tree_id)?;
+    let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
+    // "HEAD" 를 주면 unborn 브랜치도 그 이름으로 만들어진다
+    let oid = repo
+        .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+        .context("commit failed")?;
+    Ok(super::repo::short_id(&oid))
+}
+
+/// stash 목록. 최근 것이 index 0 (`git stash list` 순서).
+// 6단계 연결 때 지운다
+#[allow(dead_code)]
+pub fn stash_list(repo_path: &Path) -> Result<Vec<StashEntry>> {
+    let mut repo = open(repo_path)?;
+    let mut ids = Vec::new();
+    repo.stash_foreach(|i, msg, oid| {
+        ids.push((i, msg.to_string(), *oid));
+        true
+    })?;
+    let mut out = Vec::with_capacity(ids.len());
+    for (index, message, oid) in ids {
+        let time = repo.find_commit(oid)?.time().seconds();
+        out.push(StashEntry {
+            index,
+            message,
+            time,
+        });
+    }
+    Ok(out)
+}
+
+/// stash 하나의 diff: stash 커밋의 첫 부모(stash 할 때의 HEAD) ↔ stash 트리 (작업 트리 변경분).
+/// untracked 로 stash 한 파일(셋째 부모)은 넣지 않는다. 파일마다 경로 Meta 줄로 시작한다.
+// 6단계 연결 때 지운다
+#[allow(dead_code)]
+pub fn stash_diff(repo_path: &Path, index: usize) -> Result<Vec<DiffLine>> {
+    let repo = open(repo_path)?;
+    let oid = stash_oid(&repo, index).with_context(|| format!("no stash@{{{index}}}"))?;
+    let stash = repo.find_commit(oid)?;
+    let parent_tree = stash.parent(0)?.tree()?;
+    let tree = stash.tree()?;
+    let mut o = base_opts();
+    let diff = repo.diff_tree_to_tree(Some(&parent_tree), Some(&tree), Some(&mut o))?;
+    diff_lines(&diff, true)
+}
+
+/// `stash@{index}` 커밋 id (reflog 에서).
+fn stash_oid(repo: &Repository, index: usize) -> Option<git2::Oid> {
+    let reflog = repo.reflog("refs/stash").ok()?;
+    reflog.get(index).map(|e| e.id_new())
+}
+
+/// HEAD 에서 시작하는 최근 커밋 `limit` 개 (최근 것부터, 첫 부모만 따라가지 않고 `git log` 처럼
+/// 시간순, 자식은 항상 부모보다 앞). files_changed 는 첫 부모 대비 (루트 커밋은 트리 전체). 커밋이 없으면 빈 목록.
+// 6단계 연결 때 지운다
+#[allow(dead_code)]
+pub fn recent_commits(repo_path: &Path, limit: usize) -> Result<Vec<CommitInfo>> {
+    let repo = open(repo_path)?;
+    let head = match repo.head() {
+        Ok(h) => h.peel_to_commit()?.id(),
+        Err(e)
+            if e.code() == git2::ErrorCode::UnbornBranch
+                || e.code() == git2::ErrorCode::NotFound =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let mut walk = repo.revwalk()?;
+    // 같은 초의 커밋도 자식이 부모보다 먼저 오게
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
+    walk.push(head)?;
+    let mut out = Vec::new();
+    for oid in walk.take(limit) {
+        let c = repo.find_commit(oid?)?;
+        out.push(super::repo::commit_info(&repo, &c)?);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

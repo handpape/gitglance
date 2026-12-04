@@ -421,3 +421,255 @@ fn activity_counts_unique_commits_across_branches() {
     expect[13] = 2; // 오늘 (feat + main)
     assert_eq!(a, expect);
 }
+
+// ---------------------------------------------------------------------------
+// 6단계 데이터: commit, stash, recent_commits
+// ---------------------------------------------------------------------------
+
+/// 임시 저장소 로컬 config 에 커밋 작성자를 넣는다 (git2 의 `repo.signature()` 가 읽음).
+fn set_local_user(dir: &Path) {
+    git(dir, &["config", "user.name", "Local Tester"]);
+    git(dir, &["config", "user.email", "local@example.com"]);
+}
+
+fn head_full(dir: &Path) -> String {
+    git(dir, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+#[test]
+fn commit_creates_commit_from_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    set_local_user(dir);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    commit_all(dir, "first");
+    let parent = head_full(dir);
+
+    fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+    fs::write(dir.join("b.txt"), "unstaged\n").unwrap();
+    git(dir, &["add", "a.txt"]);
+
+    let id = commit(dir, "  second commit \n").unwrap();
+    assert_eq!(id.len(), 7);
+    assert!(head_full(dir).starts_with(&id));
+    assert_eq!(
+        git(dir, &["log", "-1", "--format=%B"]).trim_end(),
+        "second commit"
+    );
+    assert_eq!(git(dir, &["rev-parse", "HEAD^"]).trim(), parent);
+    assert_eq!(
+        git(dir, &["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(),
+        "Local Tester <local@example.com>|Local Tester <local@example.com>"
+    );
+    // index 는 새 HEAD 와 같고, staged 안 한 파일은 그대로 untracked
+    assert_eq!(status(dir), "?? b.txt\n");
+    assert_eq!(git(dir, &["show", "HEAD:a.txt"]), "one\ntwo\n");
+}
+
+#[test]
+fn commit_first_commit_in_empty_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    set_local_user(dir);
+    fs::write(dir.join("a.txt"), "hello\n").unwrap();
+    git(dir, &["add", "a.txt"]);
+
+    let id = commit(dir, "initial").unwrap();
+    assert!(head_full(dir).starts_with(&id));
+    assert_eq!(
+        git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
+        "main"
+    );
+    assert_eq!(git(dir, &["rev-list", "--count", "HEAD"]).trim(), "1");
+    assert_eq!(status(dir), "");
+}
+
+#[test]
+fn commit_rejects_empty_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    set_local_user(dir);
+    fs::write(dir.join("a.txt"), "x\n").unwrap();
+    git(dir, &["add", "a.txt"]);
+    let err = commit(dir, "  \n\t").unwrap_err();
+    assert!(err.to_string().contains("empty"), "{err}");
+    assert!(git_env_ok(dir, &["rev-parse", "HEAD"]).is_none());
+}
+
+#[test]
+fn commit_rejects_nothing_staged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    set_local_user(dir);
+    // 커밋 없는 저장소, index 비어 있음
+    fs::write(dir.join("a.txt"), "x\n").unwrap();
+    let err = commit(dir, "msg").unwrap_err();
+    assert_eq!(err.to_string(), "nothing staged");
+
+    // 커밋 뒤 작업 트리만 바뀜
+    commit_all(dir, "first");
+    let before = head_full(dir);
+    fs::write(dir.join("a.txt"), "y\n").unwrap();
+    let err = commit(dir, "msg").unwrap_err();
+    assert_eq!(err.to_string(), "nothing staged");
+    assert_eq!(head_full(dir), before);
+}
+
+#[test]
+fn commit_requires_signature() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    // 로컬 config 의 빈 user.* 가 전역 값을 덮어서 signature 를 만들 수 없게 한다
+    git(dir, &["config", "user.name", ""]);
+    git(dir, &["config", "user.email", ""]);
+    fs::write(dir.join("a.txt"), "x\n").unwrap();
+    git(dir, &["add", "a.txt"]);
+    let err = commit(dir, "msg").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "set user.name and user.email in git config"
+    );
+}
+
+#[test]
+fn commit_rejects_conflicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    set_local_user(dir);
+    fs::write(dir.join("a.txt"), "base\n").unwrap();
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-q", "-b", "other"]);
+    fs::write(dir.join("a.txt"), "other\n").unwrap();
+    commit_all(dir, "other");
+    git(dir, &["checkout", "-q", "main"]);
+    fs::write(dir.join("a.txt"), "main\n").unwrap();
+    commit_all(dir, "main");
+    // 충돌하는 병합 (실패가 정상이라 결과는 무시)
+    let _ = Command::new("git")
+        .args(["merge", "-q", "other"])
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output();
+    let before = head_full(dir);
+    assert!(commit(dir, "msg").is_err());
+
+    // 충돌을 풀어 add 해도 병합 진행 중이면 거부 (부모 하나짜리 커밋이 되면 안 됨)
+    fs::write(dir.join("a.txt"), "resolved\n").unwrap();
+    git(dir, &["add", "a.txt"]);
+    assert!(commit(dir, "msg").is_err());
+    assert_eq!(head_full(dir), before);
+}
+
+/// 실패해도 되는 git 실행: 성공하면 stdout
+fn git_env_ok(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[test]
+fn stash_list_and_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    fs::write(dir.join("b.txt"), "bee\n").unwrap();
+    commit_all(dir, "first");
+
+    assert!(stash_list(dir).unwrap().is_empty());
+    assert!(stash_diff(dir, 0).is_err());
+
+    fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+    git(dir, &["stash", "push", "-q", "-m", "older work"]);
+    fs::write(dir.join("b.txt"), "BEE\n").unwrap();
+    fs::write(dir.join("a.txt"), "uno\n").unwrap();
+    git(dir, &["stash", "push", "-q", "-m", "newer work"]);
+
+    let list = stash_list(dir).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].index, 0);
+    assert_eq!(list[1].index, 1);
+    assert!(list[0].message.ends_with("newer work"), "{list:?}");
+    assert!(list[1].message.ends_with("older work"), "{list:?}");
+    assert!(list[0].time > 0);
+
+    // stash@{1}: a.txt 에 한 줄 추가
+    let older = stash_diff(dir, 1).unwrap();
+    let texts: Vec<(DiffLineKind, &str)> =
+        older.iter().map(|l| (l.kind, l.text.as_str())).collect();
+    assert_eq!(
+        texts,
+        vec![
+            (DiffLineKind::Meta, "a.txt"),
+            (DiffLineKind::Hunk, "@@ -1 +1,2 @@"),
+            (DiffLineKind::Context, "one"),
+            (DiffLineKind::Add, "two"),
+        ]
+    );
+
+    // stash@{0}: 파일 두 개, 파일마다 경로 Meta 줄
+    let newer = stash_diff(dir, 0).unwrap();
+    let metas: Vec<&str> = newer
+        .iter()
+        .filter(|l| l.kind == DiffLineKind::Meta)
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(metas, vec!["a.txt", "b.txt"]);
+    assert!(newer
+        .iter()
+        .any(|l| l.kind == DiffLineKind::Del && l.text == "bee"));
+    assert!(newer
+        .iter()
+        .any(|l| l.kind == DiffLineKind::Add && l.text == "uno"));
+
+    assert!(stash_diff(dir, 2).is_err());
+}
+
+#[test]
+fn recent_commits_order_and_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    assert!(recent_commits(dir, 10).unwrap().is_empty());
+
+    fs::write(dir.join("a.txt"), "a\n").unwrap();
+    fs::write(dir.join("b.txt"), "b\n").unwrap();
+    fs::write(dir.join("c.txt"), "c\n").unwrap();
+    commit_all(dir, "root");
+    fs::write(dir.join("a.txt"), "a2\n").unwrap();
+    commit_all(dir, "change a");
+    fs::write(dir.join("a.txt"), "a3\n").unwrap();
+    fs::remove_file(dir.join("b.txt")).unwrap();
+    commit_all(dir, "change a, remove b");
+
+    let all = recent_commits(dir, 10).unwrap();
+    let got: Vec<(&str, usize)> = all
+        .iter()
+        .map(|c| (c.summary.as_str(), c.files_changed))
+        .collect();
+    assert_eq!(
+        got,
+        vec![("change a, remove b", 2), ("change a", 1), ("root", 3)]
+    );
+    assert!(head_full(dir).starts_with(&all[0].id));
+    assert_eq!(all[0].id.len(), 7);
+
+    let two = recent_commits(dir, 2).unwrap();
+    assert_eq!(two.len(), 2);
+    assert_eq!(two[0], all[0]);
+    assert_eq!(two[1], all[1]);
+}

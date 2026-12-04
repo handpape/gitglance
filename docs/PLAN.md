@@ -111,3 +111,6 @@
 - 2026-12-04: (5단계) `o`·`y` 는 TUI 를 그대로 두고 실행, `t`·`g` 는 TUI 를 내렸다가 끝나면 복귀하고 재스캔. 데모 모드에선 외부 도구를 실행하지 않고 Log 에 안내만. 에디터 템플릿은 먼저 나눈 뒤 `{path}` 를 넣어서 공백 있는 경로도 한 인자.
 - 2026-12-04: (5단계) `NO_COLOR` 는 값이 비어 있지 않을 때만 (no-color.org). 그릴 때 모든 색을 지우고, 배경으로 강조하던 칸(선택 행·배지·버튼)은 반전으로 남김.
 - 2026-12-04: (5단계) "Terminal too small" 은 상세 화면에도 적용. 100×28 에서는 헤더 왼쪽 글자가 길면 오른쪽 탭이 덮음 (`auto-fetch` 부분).
+- 2026-12-04: (6단계 데이터) `scan/detail.rs` 에 `commit`·`stash_list`·`stash_diff`·`recent_commits`·`StashEntry` 추가 (요청 시그니처 그대로). `file_diff` 의 줄 변환을 `diff_lines` 로 빼서 `stash_diff` 와 같이 씀. `repo.rs` 의 `commit_info`·`short_id` 를 `pub(super)` 로.
+- 2026-12-04: (6단계 데이터) `commit` 은 충돌이 없어도 병합·rebase 등 진행 중(`repo.state() != Clean`)이면 거부 — 부모 하나짜리 커밋으로 병합을 망치지 않게 (그런 경우는 git 으로). git2 커밋이라 hook(pre-commit 등)은 실행하지 않음.
+- 2026-12-04: (6단계 데이터) `stash_diff` 는 untracked 로 stash 한 파일(셋째 부모)은 넣지 않음. `recent_commits` 는 `TOPOLOGICAL | TIME` 정렬 (같은 초 커밋에서도 자식이 먼저), 커밋 없는 저장소는 빈 목록.
