@@ -7,6 +7,7 @@ mod demo;
 mod git_cli;
 mod scan;
 mod ui;
+mod watch;
 mod worker;
 
 use std::{
