@@ -1,0 +1,70 @@
+# gitglance 작업 계획
+
+한 번에 한 단계씩. 각 단계 끝에 `cargo fmt && cargo clippy -- -D warnings && cargo test` 통과 후 멈추고 보고한다.
+완료한 단계는 체크하고, 결정한 사항이나 명세에서 벗어난 점은 아래 "결정 기록"에 한 줄씩 남긴다.
+
+## 0단계 — 뼈대
+- [x] `cargo new gitglance`, 의존성 추가 (`cargo add`): ratatui, crossterm, git2, clap(derive), serde(derive), toml, dirs, anyhow / dev: tempfile, insta
+- [x] CLAUDE.md의 모듈 구조대로 빈 파일 생성
+- [x] 터미널 초기화·복구 + 패닉 훅, `q`로 종료되는 빈 화면
+- [x] `ui/theme.rs`에 DESIGN.md 팔레트 상수
+
+완료 조건: `cargo run` → 빈 화면, `q`로 종료 후 터미널 정상. 패닉을 일부러 내도 터미널 복구됨.
+
+## 1단계 — 데모 데이터로 대시보드 화면
+- [ ] `RepoInfo`, `Status` 타입 정의 (SPEC 3·4장)
+- [ ] 상태 판정 함수 `status(&RepoInfo) -> Status`, `is_stale(...)` + 단위 테스트 (경계값 포함: 정확히 21일, upstream 없음 + 원격 없음 등)
+- [ ] `--demo` 데이터 (DESIGN 8장 14개)
+- [ ] 화면 1 전체: 헤더, 탭, 표, Details, Log, 키 힌트
+- [ ] `↑↓ j k`, `1-4` 탭, `s` 정렬, `/` 이름 필터
+- [ ] `TestBackend(160, 40)` 스냅샷 테스트: 기본 화면, Dirty 탭, 필터 입력 중
+
+완료 조건: `cargo run -- --demo`가 시안 1번과 같은 구성·색으로 보인다. 스냅샷 승인됨.
+
+## 2단계 — 실제 저장소 스캔
+- [ ] `config.rs`: 기본값 + toml 로드, `~` 확장
+- [ ] `scan/mod.rs`: 루트 탐색 (깊이, 제외 폴더, 저장소 안으로 안 내려감)
+- [ ] `scan/repo.rs`: git2로 RepoInfo 수집 (diff 줄 수·activity_14d는 제외해도 됨)
+- [ ] `worker.rs`: 병렬 스캔, 결과를 채널로 하나씩 → 화면에 점진 표시, `scanning… n/N`
+- [ ] `r` 재스캔, `refresh_seconds` 주기 재스캔
+- [ ] `--json` 출력
+- [ ] 통합 테스트 (`tempfile`로 저장소 만들기): clean / 수정 파일 / untracked / bare 원격에 push 후 ahead·behind / upstream 없는 브랜치 / stash / 원격 없음
+
+완료 조건: `cargo run -- ~/dev`가 실제 저장소를 1초 안팎으로 채운다. 저장소 하나가 깨져 있어도 그 행만 `! error`.
+
+## 3단계 — 상세 화면
+- [ ] `⏎`로 화면 2, `esc`로 복귀
+- [ ] 선택 저장소에 대해 staged/unstaged 파일 + 줄 수, 브랜치(병합 여부), 미push 커밋, activity_14d 계산 (worker에서)
+- [ ] diff 표시 + 스크롤, `⇥` 패널 포커스
+- [ ] `space` stage/unstage
+- [ ] 스냅샷 테스트 (데모 keybar)
+
+## 4단계 — 네트워크·쓰기 작업
+- [ ] `git_cli.rs`: fetch/push subprocess, 타임아웃(60초), stderr 수집, 환경변수 `GIT_TERMINAL_PROMPT=0` (인증 프롬프트로 멈추지 않게)
+- [ ] `f` fetch all (동시성 제한), Log 기록, 끝나면 재스캔
+- [ ] 상세 화면 `p` push (확인 팝업)
+- [ ] `P` 일괄 push 팝업 (화면 3), 진행 표시
+- [ ] `d` 병합된 브랜치 삭제 (확인 팝업)
+- [ ] 자동 fetch (`fetch_interval_minutes`)
+- [ ] 테스트: 로컬 bare 원격을 대상으로 push/fetch
+
+## 5단계 — 외부 도구 연동·마무리
+- [ ] `o` 에디터, `t` 셸, `g` lazygit (TUI 잠시 내렸다 복귀), `y` 경로 복사
+- [ ] `?` 도움말 팝업
+- [ ] 좁은 화면 규칙 (DESIGN 7장) + 스냅샷 (100×28, 79×20)
+- [ ] `NO_COLOR` 지원
+- [ ] README.md: 설치(`cargo install --path .`), 설정 예시, 키 목록, 스크린샷 자리
+
+## 6단계 — 선택
+- [ ] 파일 감시(`notify`)로 변경 즉시 반영, 주기 재스캔 대체
+- [ ] `c` 커밋 메시지 입력 팝업
+- [ ] Branches / Commits / Stash 탭 완성
+- [ ] Homebrew tap 배포
+
+## 결정 기록
+- (예) 2026-12-xx: diff 줄 수는 선택 저장소만 계산 — 30개 전체 계산 시 2.3초 걸려서.
+- 2026-12-04: 폴더가 이미 있어서 `cargo new` 대신 `cargo init` 사용 (git 저장소도 같이 만들어짐). edition 은 기본값 2024 대신 CLAUDE.md 대로 2021.
+- 2026-12-04: crossterm 은 `ratatui::crossterm` 재노출을 써서 버전 불일치를 피함 (직접 의존성도 0.29 로 같음). 터미널 초기화·패닉 훅은 `ratatui::init()`/`restore()` 사용.
+- 2026-12-04: 패닉 복구 확인용으로 디버그 빌드에서만 `GITGLANCE_DEBUG_PANIC=1` 이면 첫 화면 뒤 일부러 패닉. 릴리스 빌드에선 무시됨.
+- 2026-12-04: `ui/theme.rs` 에 임시 `#![allow(dead_code)]` — 1단계에서 팔레트를 다 쓰면 지운다.
+- 2026-12-04: SPEC/DESIGN/PLAN.md 를 루트에서 CLAUDE.md 가 가리키는 `docs/` 로 옮김.
