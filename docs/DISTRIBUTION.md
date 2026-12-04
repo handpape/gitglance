@@ -57,9 +57,8 @@ packaging/release.sh
 | 파일 | 역할 |
 |---|---|
 | `.github/workflows/release.yml` | 태그 push(또는 수동 실행) 때 두 CPU 용 실행 파일을 빌드해 릴리스에 올림 |
-| `packaging/homebrew-tap/Formula/gitglance.rb` | formula 템플릿. `__VERSION__`, `__ARM_SHA256__`, `__INTEL_SHA256__` 를 `release.sh` 가 채움 |
-| `packaging/homebrew-tap/README.md` | tap 저장소 README 원본 |
-| `packaging/release.sh` | 검사 → 태그 push → 빌드 대기 → sha256 → tap 갱신·push |
+| `packaging/homebrew-tap/Formula/gitglance.rb` | formula 템플릿. 버전·sha256 자리표시를 `release.sh` 가 채움 |
+| `packaging/release.sh` | 검사 → 태그 push → 빌드 대기 → sha256 → tap 갱신·push. tap README 는 다른 앱(claudemgr)과 같이 쓰므로 덮어쓰지 않고, 표에 gitglance 줄이 없을 때만 추가 |
 | `LICENSE` | MIT |
 
 ### 이렇게 정한 이유
