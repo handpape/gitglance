@@ -478,7 +478,7 @@ fn worktree_rows_fold_only_when_main_is_scanned() {
     let both = discover(&[a.clone(), b.clone()], &opts(3)).unwrap();
     assert_eq!(both, vec![a.join("main").canonicalize().unwrap()]);
     // 원 저장소가 스캔 밖이면 worktree 가 행으로 남는다
-    let only_b = discover(&[b.clone()], &opts(3)).unwrap();
+    let only_b = discover(std::slice::from_ref(&b), &opts(3)).unwrap();
     assert_eq!(only_b, vec![wt.canonicalize().unwrap()]);
 }
 

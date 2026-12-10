@@ -4,7 +4,7 @@
 
 - 소스 저장소: https://github.com/handpape/gitglance (공개, MIT)
 - Homebrew tap: https://github.com/handpape/homebrew-tap
-- 현재 버전: **v0.3.0** (2026-12-04)
+- 현재 버전: **v0.4.0** (2026-12-10)
 
 ---
 
