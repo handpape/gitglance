@@ -24,6 +24,8 @@ use crate::{
     },
 };
 
+use super::worktrees;
+
 const KEYS: [(&str, &str); 11] = [
     ("↑↓", "move"),
     ("⏎", "open"),
@@ -228,6 +230,7 @@ fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool, compact: bool) -> R
         Cell::from(changes),
         Cell::from(sync),
         Cell::from(stash),
+        Cell::from(worktrees::badge(r)),
         Cell::from(last),
         Cell::from(Span::styled(
             status.label(),
@@ -235,7 +238,7 @@ fn table_row<'a>(app: &App, r: &'a RepoInfo, selected: bool, compact: bool) -> R
         )),
     ];
     if compact {
-        cells.remove(5); // STASH
+        cells.drain(5..7); // STASH, WT
     }
     Row::new(cells)
 }
@@ -260,6 +263,7 @@ fn draw_table(frame: &mut Frame, app: &App, area: Rect, compact: bool) {
         "CHANGES",
         "↑ / ↓",
         "STASH",
+        "WT",
         "LAST",
         "STATUS",
     ];
@@ -270,12 +274,13 @@ fn draw_table(frame: &mut Frame, app: &App, area: Rect, compact: bool) {
         Constraint::Length(10),
         Constraint::Length(11),
         Constraint::Length(6),
-        Constraint::Length(7),
+        Constraint::Length(worktrees::WT_WIDTH),
+        Constraint::Length(6),
         Constraint::Fill(1),
     ];
     if compact {
-        titles.remove(5);
-        widths.remove(5);
+        titles.drain(5..7);
+        widths.drain(5..7);
     }
     let header = Row::new(titles.into_iter().map(Cell::from))
         .style(Style::new().fg(theme::DIM))
@@ -516,8 +521,17 @@ fn draw_details(frame: &mut Frame, app: &App, area: Rect) {
         empty: Line::styled("empty", Style::new().fg(theme::DIM)),
     };
 
+    // linked worktree 가 있을 때만 Worktrees 섹션을 그린다
+    let mut sections = vec![changes, not_pushed, stash];
+    if !r.worktrees.is_empty() {
+        sections.push(Section {
+            title: format!("Worktrees ({})", r.worktrees.len()),
+            items: worktrees::detail_lines(r, width),
+            empty: Line::raw(""),
+        });
+    }
+
     // 높이가 모자라면 항목이 가장 많은 섹션부터 줄인다 (… N more).
-    let sections = [changes, not_pushed, stash];
     let fixed = lines.len() + sections.len() * 2; // 섹션마다 빈 줄 + 제목
     let budget = (inner.height as usize).saturating_sub(fixed);
     let mut alloc: Vec<usize> = sections.iter().map(Section::natural).collect();
@@ -526,7 +540,7 @@ fn draw_details(frame: &mut Frame, app: &App, area: Rect) {
             .iter()
             .enumerate()
             .max_by_key(|(_, &n)| n)
-            .expect("three sections");
+            .expect("at least three sections");
         if max <= 1 {
             break;
         }

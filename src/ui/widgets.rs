@@ -250,7 +250,7 @@ pub fn help_popup(frame: &mut Frame, screen: crate::app::Screen) {
         ("⇥ / ⇧⇥", "switch panel"),
         ("↑↓ / j k", "move · scroll diff"),
         ("PgUp PgDn", "scroll diff"),
-        ("1-4", "tabs"),
+        ("1-5", "tabs (5 worktrees)"),
         ("space", "stage / unstage"),
         ("c", "commit staged files"),
         ("p", "push current branch"),

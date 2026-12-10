@@ -5,6 +5,7 @@ pub mod detail;
 pub mod push_modal;
 pub mod theme;
 pub mod widgets;
+pub mod worktrees;
 
 use ratatui::{
     layout::{Constraint, Flex, Layout},
@@ -445,6 +446,34 @@ mod tests {
         run_jobs(&mut app);
         app.update(Action::MoveDown);
         insta::assert_snapshot!(render(&app).backend());
+    }
+
+    #[test]
+    fn snapshot_worktrees_tab() {
+        let mut app = detail_app();
+        app.update(Action::SetDetailTab(crate::app::DetailTab::Worktrees));
+        app.update(Action::MoveDown);
+        insta::assert_snapshot!(render(&app).backend());
+    }
+
+    /// Worktrees 탭에서 o·t·g·y 는 선택한 worktree 폴더 대상, 폴더가 없으면 실행하지 않는다
+    #[test]
+    fn worktree_tab_targets_selected_worktree() {
+        let mut app = detail_app();
+        app.update(Action::SetDetailTab(crate::app::DetailTab::Worktrees));
+        app.update(Action::OpenEditor);
+        let main = app.external.take().expect("main row opens the repo");
+        assert!(main.path.ends_with("dev/keybar"));
+        app.update(Action::MoveDown);
+        app.update(Action::OpenShell);
+        let wt = app.external.take().expect("worktree opens");
+        assert!(wt.path.ends_with("dev/keybar-touchid"));
+        assert_eq!(wt.name, "keybar-touchid");
+        app.update(Action::MoveDown);
+        app.update(Action::CopyPath);
+        assert!(app.external.is_none());
+        app.update(Action::MoveDown); // 마지막에서 멈춤
+        assert_eq!(app.detail.as_ref().unwrap().worktree_sel, 2);
     }
 
     #[test]

@@ -9,7 +9,8 @@ use crate::{
     action::{Action, KeyContext},
     scan::{
         detail::{DiffLine, DiffLineKind},
-        repo::{CommitInfo, FileChange, RepoInfo, UnixTime},
+        display_path,
+        repo::{CommitInfo, FileChange, RepoInfo, UnixTime, WorktreeInfo},
         status::{self, Status},
     },
 };
@@ -27,14 +28,16 @@ pub enum DetailTab {
     Branches,
     Commits,
     Stash,
+    Worktrees,
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 4] = [
+    pub const ALL: [DetailTab; 5] = [
         DetailTab::Changes,
         DetailTab::Branches,
         DetailTab::Commits,
         DetailTab::Stash,
+        DetailTab::Worktrees,
     ];
 
     pub fn title(self) -> &'static str {
@@ -43,6 +46,7 @@ impl DetailTab {
             DetailTab::Branches => "2 Branches",
             DetailTab::Commits => "3 Commits",
             DetailTab::Stash => "4 Stash",
+            DetailTab::Worktrees => "5 Worktrees",
         }
     }
 }
@@ -104,6 +108,8 @@ pub struct DetailState {
     pub stash_sel: usize,
     /// 선택한 stash 의 diff (index, 줄)
     pub stash_diff: Option<(usize, Vec<DiffLine>)>,
+    /// Worktrees 탭: 0 = 메인 작업 트리, 1.. = linked worktree
+    pub worktree_sel: usize,
     history_pending: bool,
     stash_pending: bool,
     stash_diff_pending: Option<usize>,
@@ -570,8 +576,30 @@ impl App {
         self.pending_g
     }
 
-    /// 외부 도구 대상: 상세 화면이면 그 저장소, 아니면 선택된 저장소
+    /// 외부 도구 대상: 상세 화면이면 그 저장소, 아니면 선택된 저장소.
+    /// 상세 Worktrees 탭에서 linked worktree 를 골랐으면 그 worktree 폴더.
     fn request_external(&mut self, kind: ExternalKind) {
+        if let Some(wt) = self.selected_worktree().cloned() {
+            if wt.missing {
+                let repo = self
+                    .detail_repo()
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default();
+                let msg = format!("worktree {} folder is gone", display_path(&wt.path));
+                self.log_now(&repo, msg, LogKind::Warning);
+            } else {
+                let name = wt
+                    .path
+                    .file_name()
+                    .map_or_else(|| wt.name.clone(), |n| n.to_string_lossy().into_owned());
+                self.external = Some(External {
+                    kind,
+                    path: wt.path,
+                    name,
+                });
+            }
+            return;
+        }
         let repo = match self.screen {
             Screen::Detail => self.detail_repo(),
             Screen::Dashboard => self.selected_repo(),
@@ -583,6 +611,18 @@ impl App {
                 name: r.name.clone(),
             });
         }
+    }
+
+    /// 상세 Worktrees 탭에서 고른 linked worktree (메인 행이나 다른 탭이면 None)
+    pub fn selected_worktree(&self) -> Option<&WorktreeInfo> {
+        if self.screen != Screen::Detail {
+            return None;
+        }
+        let d = self.detail.as_ref()?;
+        if d.tab != DetailTab::Worktrees || d.worktree_sel == 0 {
+            return None;
+        }
+        self.detail_repo()?.worktrees.get(d.worktree_sel - 1)
     }
 
     /// 상세 화면에 열린 저장소
@@ -633,6 +673,7 @@ impl App {
             stashes: None,
             stash_sel: 0,
             stash_diff: None,
+            worktree_sel: 0,
             history_pending: false,
             stash_pending: false,
             stash_diff_pending: None,
@@ -645,9 +686,11 @@ impl App {
         let lens = self
             .detail_repo()
             .map(|r| (r.unstaged.len(), r.staged.len(), r.branches.len()));
+        let wts = self.detail_repo().map_or(0, |r| r.worktrees.len());
         let (Some(d), Some((u, st, b))) = (self.detail.as_mut(), lens) else {
             return;
         };
+        d.worktree_sel = d.worktree_sel.min(wts);
         d.unstaged_sel = d.unstaged_sel.min(u.saturating_sub(1));
         d.staged_sel = d.staged_sel.min(st.saturating_sub(1));
         d.branch_sel = d.branch_sel.min(b.saturating_sub(1));
@@ -669,6 +712,7 @@ impl App {
             .as_ref()
             .and_then(|d| d.diff.as_ref())
             .map_or(0, |v| v.lines.len());
+        let wt_len = self.detail_repo().map_or(0, |r| r.worktrees.len() + 1);
         let (Some(d), Some((u, st, b))) = (self.detail.as_mut(), lens) else {
             return;
         };
@@ -678,6 +722,7 @@ impl App {
             (DetailTab::Branches, _) => (&mut d.branch_sel, b),
             (DetailTab::Commits, _) => (&mut d.commit_sel, history_len),
             (DetailTab::Stash, _) => (&mut d.stash_sel, stash_len),
+            (DetailTab::Worktrees, _) => (&mut d.worktree_sel, wt_len),
             (DetailTab::Changes, Panel::Unstaged) => (&mut d.unstaged_sel, u),
             (DetailTab::Changes, Panel::Staged) => (&mut d.staged_sel, st),
             (DetailTab::Changes, Panel::Branches) => (&mut d.branch_sel, b),

@@ -3,7 +3,7 @@ source: src/ui/mod.rs
 expression: render(&detail_app()).backend()
 ---
 "  gitglance   ›  keybar  main  ↑2  ↓0 · origin/main                                                                                      ✎ 4 changes  ≡ 1 stash "
-"  1 Changes     2 Branches     3 Commits     4 Stash                                                                                                            "
+"  1 Changes     2 Branches     3 Commits     4 Stash     5 Worktrees                                                                                            "
 "╭ Unstaged 3 ──────────────────────────╮ ╭ Diff · src/vault.rs ───────────────────────────────────────────────────────────────────────────────────────── +4 −1 ╮"
 "│▶ M  src/vault.rs                +4 -1│ │@@ -42,7 +42,11 @@ impl Vault {                                                                                      │"
 "│  M  src/ui/menu.rs             +12 -7│ │  42       pub fn unlock(&mut self) -> Result<()> {                                                                  │"

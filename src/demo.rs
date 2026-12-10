@@ -9,7 +9,7 @@ use crate::{
     app::{App, LogEntry, LogKind, StashItem},
     scan::{
         detail::{DiffLine, DiffLineKind},
-        repo::{BranchInfo, CommitInfo, FileChange, RepoInfo, UnixTime},
+        repo::{BranchInfo, CommitInfo, FileChange, RepoInfo, UnixTime, WorktreeInfo},
     },
     worker::Scanner,
 };
@@ -56,6 +56,14 @@ fn branch(
     }
 }
 
+/// 데모 저장소 경로: `~/dev/<rel>`
+fn dev_path(rel: &str) -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("/"))
+        .join("dev")
+        .join(rel)
+}
+
 /// 저장소 하나의 공통 부분. 나머지 필드는 호출하는 쪽에서 채운다.
 #[allow(clippy::too_many_arguments)]
 fn repo(
@@ -70,10 +78,7 @@ fn repo(
     activity: [u32; 14],
 ) -> RepoInfo {
     let upstream = has_upstream.then(|| format!("origin/{branch_name}"));
-    let path: PathBuf = dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("/"))
-        .join("dev")
-        .join(name);
+    let path = dev_path(name);
     RepoInfo {
         name: name.into(),
         path,
@@ -131,6 +136,23 @@ pub fn repos() -> Vec<RepoInfo> {
     keybar
         .branches
         .push(branch("feat/touch-id", None, 0, false, false));
+    keybar.worktrees = vec![
+        WorktreeInfo {
+            name: "keybar-touchid".into(),
+            path: dev_path("keybar-touchid"),
+            branch: "feat/touch-id".into(),
+            modified: 2,
+            ahead: 1,
+            ..Default::default()
+        },
+        WorktreeInfo {
+            name: "menu-fix".into(),
+            path: dev_path("keybar/.claude/worktrees/menu-fix"),
+            branch: "fix/menu-flicker".into(),
+            missing: true,
+            ..Default::default()
+        },
+    ];
     keybar.branches.push(branch(
         "fix/menu-flicker",
         Some("origin/fix/menu-flicker"),
@@ -225,7 +247,7 @@ pub fn repos() -> Vec<RepoInfo> {
         "feat: batch OCR",
         [0, 1, 3, 2, 0, 0, 1, 2, 1, 0, 0, 1, 0, 0],
     );
-    let team = repo(
+    let mut team = repo(
         "team-tasks",
         "main",
         true,
@@ -236,6 +258,13 @@ pub fn repos() -> Vec<RepoInfo> {
         "fix: due date sort",
         [2, 1, 3, 2, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0],
     );
+    team.worktrees = vec![WorktreeInfo {
+        name: "team-tasks-release".into(),
+        path: dev_path("team-tasks-release"),
+        branch: "release".into(),
+        upstream: Some("origin/release".into()),
+        ..Default::default()
+    }];
     let idea = repo(
         "idea-inbox",
         "main",

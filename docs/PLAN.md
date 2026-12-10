@@ -70,6 +70,17 @@
 
 완료 조건: 임시 저장소에서 실제 TUI 로 `x` 가 파일을 휴지통으로 보내고 되살림, `F` 가 뒤처진 저장소를 fast-forward, `--check` 종료 코드가 상태대로.
 
+## 8단계 — worktree 묶어 보기 (보기 전용)
+- [x] `RepoInfo.worktrees` 수집 (git2 `worktrees()`, 각 worktree 의 브랜치·변경 수·ahead/behind·missing·locked)
+- [x] 탐색: 원 저장소가 스캔 대상에 있는 linked worktree 는 별개 행에서 뺌 (submodule 은 그대로)
+- [x] 대시보드 WT 칸 (`⎇N` / 주의 `⎇N!`), 좁은 화면에서 STASH 와 같이 숨김
+- [x] Details 패널 Worktrees 섹션 (있을 때만)
+- [x] 상세 화면 `5 Worktrees` 탭, 이 탭에서 `o`·`t`·`g`·`y` 는 선택한 worktree 대상
+- [x] 데모 데이터 (DESIGN 8장), 스냅샷 갱신
+- [x] 테스트: 임시 저장소에 worktree 추가 → 원 저장소에 묶임·변경 수·ahead, 폴더 지운 worktree 는 missing, submodule 은 안 묶임, 원 저장소가 스캔 밖이면 worktree 가 행으로 남음
+
+완료 조건: 실제 TUI 에서 `.claude/worktrees/…` 를 가진 저장소의 WT 칸·Worktrees 탭이 `git worktree list` 와 맞는다. 쓰기 작업(prune·remove)은 다음 단계.
+
 ## 결정 기록
 - (예) 2026-12-xx: diff 줄 수는 선택 저장소만 계산 — 30개 전체 계산 시 2.3초 걸려서.
 - 2026-12-04: 폴더가 이미 있어서 `cargo new` 대신 `cargo init` 사용 (git 저장소도 같이 만들어짐). edition 은 기본값 2024 대신 CLAUDE.md 대로 2021.
@@ -138,3 +149,8 @@
 - 2026-12-04: (7단계) `x` 는 지우지 않고 휴지통으로: 지금 파일을 휴지통으로 옮긴 뒤 추적 파일이면 git2 `checkout_index`(force, 그 경로만)로 index 내용을 되살림 → staged 부분 유지, 지워진 파일은 휴지통 없이 되살리기만. 휴지통은 `trash` 크레이트의 NSFileManager 방식 (Finder 방식은 자동화 권한 팝업이 떠서) — 대신 Finder "되돌리기"는 안 되고 휴지통에서 끌어내야 함. 실행 직전 git2 status 로 그 경로가 같은 상태인지 다시 확인, untracked 폴더 안에 추적·staged 파일이 섞이면 거부. 테스트는 실제 휴지통 대신 임시 폴더로 옮기는 함수를 주입.
 - 2026-12-04: (7단계) 일괄 pull 은 화면 3 팝업을 `ModalKind::{Push, Pull}` 로 같이 씀 (`PushState` 는 `Running`/`Done` 으로 이름만 바꿈). 키는 `F` (fetch `f` 의 짝, fast-forward). 사용자의 `pull.rebase=true` 에 끌려가지 않게 `--no-rebase` 를 같이 줌.
 - 2026-12-04: (7단계) `--check` 종료 코드: 손봐야 할 저장소가 있으면 **2** — 기존 SPEC 의 치명적 오류 1 과 구분하려고. scan error 저장소도 확인할 수 없으니 대상에 넣음. 출력 로직은 `src/check.rs` (구조표에 없던 파일 추가). `--json`·`--demo` 와 같이 못 씀.
+- 2026-12-10: (8단계) worktree 는 원 저장소 행에 묶음 (SPEC 2장 변경, 사용자 확인). 탐색은 `.git` 파일의 `gitdir` 아래 `commondir` 파일로 linked worktree 를 가려냄 — git2 를 열지 않아 빠르고, submodule(`.git/modules/…`)엔 `commondir` 이 없어 안 묶임. 원 저장소가 스캔 목록에 없을 때만 worktree 행을 남김.
+- 2026-12-10: (8단계) worktree 상태는 기존 `read_head`·`read_upstream`·`read_statuses` 를 임시 RepoInfo 에 돌려 재사용. 폴더가 없으면(missing) 브랜치는 `.git/worktrees/<name>/HEAD` 에서 읽음. worktree 주의는 WT 칸 색으로만 — STATUS·필터 탭 개수는 안 바꿈.
+- 2026-12-10: (8단계) WT 칸 폭 4, LAST 칸 7→6 — 160 폭에서 STATUS `↑ unpushed` 가 잘리지 않게. worktree 그리기는 `src/ui/worktrees.rs` (구조표에 없던 파일 추가). 쓰기 작업(prune·remove)은 넣지 않음.
+- 2026-12-10: (8단계) 파일 감시는 worktree 폴더 변경을 원 저장소 갱신으로 잇지 않음 — 원 저장소 안 `.claude/worktrees` 는 보통 .gitignore 라 걸러지고, 밖의 worktree 는 감시 대상이 아님. 주기 전체 재스캔(최대 5분)에서 갱신됨.
+- 2026-12-10: (8단계) 확인: `--json ~/devbox/macapp` 결과의 worktree 목록이 `git worktree list` 와 같음 (gitglance 3개, todoapp 1개). 이 맥에 tmux 가 없어 실제 TUI 화면은 스냅샷으로만 확인.

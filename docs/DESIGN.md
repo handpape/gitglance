@@ -81,7 +81,8 @@
 | CHANGES | 10 | `~3 ?1` (`DIRTY`), 없으면 `·` (`FAINT`). 충돌은 `!2` |
 | ↑ / ↓ | 11 | `↑2 ↓0` — ahead>0이면 `UNPUSHED`, behind만 있으면 `BEHIND`. upstream 없음 `⊘ no up` (`UNPUSHED`). 둘 다 0이면 `·` |
 | STASH | 6 | `≡1` (`BRANCH`), 없으면 `·` |
-| LAST | 7 | `12m`, `5h`, `3d`, `5w` — stale이면 `UNPUSHED`, 아니면 `TEXT` |
+| WT | 4 | linked worktree 개수 `⎇2` (`BRANCH`). 하나라도 주의(SPEC 4장 worktree 주의)면 `⎇2!` (`UNPUSHED`). 없으면 `·` |
+| LAST | 6 | `12m`, `5h`, `3d`, `5w` — stale이면 `UNPUSHED`, 아니면 `TEXT` |
 | STATUS | Fill | 4장 상태표의 표시 문자열과 색 |
 
 - 헤더 행 `DIM`, 아래 테두리 대신 헤더 다음에 `BORDER` 색 구분선 (`Table::header(...).bottom_margin(0)` + 별도 1줄이 어려우면 헤더 스타일 underline으로 대체 가능)
@@ -109,7 +110,13 @@ a3f9c21  feat: touch id unlock        3h  ← 해시 DIRTY, 시간 DIM
 
 Stash
 1 stash entry — press z to view           ← BRANCH, 없으면 "empty" DIM
+
+Worktrees (2)                             ← linked worktree 가 있을 때만 이 섹션을 그린다
+feat/touch-id     ~2 ↑1   ../keybar-touchid      ← 브랜치 BRANCH, 변경 DIRTY, ↑ UNPUSHED, 경로 DIM
+fix/menu-flicker  ! missing  ~/dev/keybar/.cla…  ← missing UNPUSHED, 깨끗하면 ✓ CLEAN. 폴더가 없어도 브랜치는 .git/worktrees/<name>/HEAD 에서
+1 worktree folder is gone — prune with git  ← missing 이 있을 때만, UNPUSHED
 ```
+- worktree 경로는 원 저장소의 부모 폴더 기준이면 `../이름`, 그 밖이면 `~` 줄인 경로. 넘치면 뒤에서 `…`.
 각 섹션은 높이가 모자라면 마지막 줄을 `… N more`로 줄인다.
 
 ### Log 패널
@@ -126,7 +133,7 @@ Stash
 
 ```
 헤더: [gitglance] › keybar  main  ↑2  ↓0 · origin/main              ✎ 4 changes  ≡ 1 stash
-탭:   [1 Changes]  2 Branches  3 Commits  4 Stash
+탭:   [1 Changes]  2 Branches  3 Commits  4 Stash  5 Worktrees
 본문: ┌ 왼쪽 열 (폭 40) ─────┐ ┌ Diff · src/vault.rs ───────── +4 −1 ┐
       │ Unstaged 3          │ │ diff (스크롤)                        │
       │ Staged 1            │ │                                      │
@@ -144,6 +151,20 @@ Stash
 - Branches: `* main ↑2`, `feat/touch-id ⊘ no up`, `fix/menu-flicker merged` (`CLEAN`). 마지막 줄 `N merged branch can be deleted` `DIM`.
 - Diff: 선택 파일의 diff. hunk 헤더 `BEHIND` + 배경 살짝, 삭제 줄 `DELETE` on `DEL_BG`, 추가 줄 `CLEAN` on `ADD_BG`, 문맥 줄 `DIM`. 줄 번호 4칸. 문법 강조는 하지 않는다.
 - 패널 포커스는 `⇥`로 순환: Unstaged → Staged → Branches → Diff.
+- Worktrees 탭 (`5`): 메인 작업 트리 + linked worktree 전체를 표로.
+  ```
+  ╭ Worktrees 3 ─────────────────────────────────────────────────────────────╮
+  │   BRANCH            CHANGES  ↑ / ↓   PATH                          STATE │
+  │   * main            ~3 ?1    ↑2      ~/dev/keybar                  main  │
+  │ ▶ feat/touch-id     ~2       ↑1      ~/dev/keybar-touchid          ✎ dirty│
+  │   fix/menu-flicker  ·        ·       ~/dev/keybar/.claude/wor…     ! gone │
+  │                                                                           │
+  │   1 worktree folder is gone — run git worktree prune to clean up          │
+  ╰───────────────────────────────────────────────────────────────────────────╯
+  ```
+  - 칸 색은 대시보드 표와 같음. STATE: 메인 `main` `DIM`, 폴더 없음 `! gone` `UNPUSHED`, 잠김 `locked` `DIM`(다른 상태 뒤에 붙음), 변경 있음 `✎ dirty` `DIRTY`, ahead 만 `↑ unpushed` `UNPUSHED`, 그 외 `✓ clean` `CLEAN`.
+  - 선택 행 `▶` + `SURFACE_SEL`. 이 탭에서 `o`·`t`·`g`·`y` 는 선택한 worktree 경로 대상.
+  - linked worktree 가 없으면 메인 한 줄 + `No linked worktrees.` `DIM`.
 - Not pushed: `a3f9c21  feat: touch id unlock      3 files · 3h ago`, 마지막 줄 경고 `2 commits waiting 3h+ · press p to push to origin/main` (`UNPUSHED`, 3시간 이상일 때만).
 
 키: `⇥` switch panel · `space` stage/unstage · `x` discard · `c` commit · `p` push · `d` delete merged · `g` open lazygit · `esc` back
@@ -200,7 +221,7 @@ Staged changes are kept.                              ← 추적 파일이고 st
 ## 7. 좁은 화면
 
 - 폭 < 140: Details 패널 숨김 (`⏎`로 상세 화면 이동은 그대로). 표가 전체 폭 사용.
-- 폭 < 110: STASH 칸 숨김, BRANCH 폭 14.
+- 폭 < 110: STASH·WT 칸 숨김, BRANCH 폭 14.
 - 높이 < 30: Log 패널 숨김.
 - 폭 < 80 또는 높이 < 20: 가운데에 `Terminal too small (need 80×20)`만 표시.
 
@@ -222,5 +243,7 @@ Staged changes are kept.                              ← 추적 파일이고 st
 | desktop-cat | main | 1 | 2 | 0 | 0 | 있음 | 0 | 31d | sprite: walk cycle |
 | juju_store | main | 0 | 0 | 0 | 1 | 있음 | 0 | 40d | db: seed products |
 | dotfiles | main | 0 | 0 | 0 | 0 | 있음 | 0 | 58d | zsh: aliases |
+
+worktree (WT 칸·Worktrees 탭 확인용): keybar 에 `feat/touch-id` → `~/dev/keybar-touchid` (mod 2, ahead 1, upstream 없음)와 `fix/menu-flicker` → `~/dev/keybar/.claude/worktrees/menu-fix` (폴더 없음), team-tasks 에 `release` → `~/dev/team-tasks-release` (깨끗함, upstream 있음).
 
 keybar 상세(화면 2)의 파일·커밋·diff 내용은 시안과 같게: unstaged `src/vault.rs +4 -1`, `src/ui/menu.rs +12 -7`, `notes.md (new)`, staged `Cargo.toml +1 -0`, 커밋 `a3f9c21 feat: touch id unlock`, `91be0d4 refactor: split vault module`.

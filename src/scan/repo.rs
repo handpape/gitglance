@@ -42,6 +42,8 @@ pub struct RepoInfo {
     pub last_activity: Option<UnixTime>,
     /// 최근 14일 일별 커밋 수 (index 0 = 13일 전, 13 = 오늘). 비싸서 선택 저장소만 계산할 수 있음
     pub activity_14d: Option<Vec<u32>>,
+    /// linked worktree 목록 (원 저장소에서만 채움, 메인 작업 트리 제외)
+    pub worktrees: Vec<WorktreeInfo>,
     /// 읽기 실패 메시지
     pub error: Option<String>,
 }
@@ -55,6 +57,38 @@ pub struct FileChange {
     /// 줄 수는 비싸서 나중에 채울 수 있다 (None = 아직 계산 안 함)
     pub additions: Option<usize>,
     pub deletions: Option<usize>,
+}
+
+/// linked worktree 하나 (SPEC 3장 `worktrees`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct WorktreeInfo {
+    /// git 이 붙인 worktree 이름 (`.git/worktrees/<name>`)
+    pub name: String,
+    /// 작업 폴더 경로
+    pub path: PathBuf,
+    /// 브랜치. detached 면 `(detached a3f9c21)`, 읽지 못하면 빈 문자열
+    pub branch: String,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    pub modified: usize,
+    pub untracked: usize,
+    pub conflicted: usize,
+    /// 작업 폴더가 없음 (`git worktree prune` 대상)
+    pub missing: bool,
+    /// `git worktree lock` 으로 잠김
+    pub locked: bool,
+}
+
+impl WorktreeInfo {
+    pub fn is_dirty(&self) -> bool {
+        self.modified + self.untracked + self.conflicted > 0
+    }
+
+    /// 원 저장소에 주의 표시를 할지 (SPEC 4장 worktree 주의)
+    pub fn needs_attention(&self) -> bool {
+        self.missing || self.is_dirty() || self.ahead > 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -147,12 +181,76 @@ fn try_collect(path: &Path) -> Result<RepoInfo, git2::Error> {
         info.unpushed_commits = read_unpushed(&repo, &info, head, upstream_oid)?;
     }
 
+    if !repo.is_worktree() {
+        info.worktrees = read_worktrees(&repo);
+    }
+
     let commit_time = info.last_commit.as_ref().map(|c| c.time);
     info.last_activity = match (commit_time, latest_mtime) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (a, b) => a.or(b),
     };
     Ok(info)
+}
+
+/// linked worktree 들을 읽는다. 한 worktree 를 못 읽어도 나머지는 계속 (그 항목은 이름·경로만).
+fn read_worktrees(repo: &Repository) -> Vec<WorktreeInfo> {
+    let Ok(names) = repo.worktrees() else {
+        return Vec::new();
+    };
+    let mut out: Vec<WorktreeInfo> = names
+        .iter()
+        .filter_map(|name| {
+            let name = name.ok().flatten()?;
+            let wt = repo.find_worktree(name).ok()?;
+            let mut info = WorktreeInfo {
+                name: name.to_string(),
+                path: wt.path().to_path_buf(),
+                locked: matches!(wt.is_locked(), Ok(git2::WorktreeLockStatus::Locked(_))),
+                ..Default::default()
+            };
+            if !info.path.is_dir() {
+                info.missing = true;
+                // 폴더가 없어도 .git/worktrees/<name>/HEAD 는 남아 있어 브랜치는 알 수 있다
+                info.branch = admin_head_branch(&repo.path().join("worktrees").join(name))
+                    .unwrap_or_default();
+            } else if let Ok(wrepo) = Repository::open_from_worktree(&wt) {
+                read_worktree_state(&wrepo, &mut info);
+            }
+            Some(info)
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// worktree 관리 폴더의 `HEAD` 파일에서 브랜치 이름 (`ref: refs/heads/x` → `x`)
+fn admin_head_branch(admin: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(admin.join("HEAD")).ok()?;
+    let r = text.trim().strip_prefix("ref: ")?;
+    Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string())
+}
+
+/// worktree 저장소의 브랜치·변경 수·ahead/behind. 실패한 부분은 기본값으로 둔다.
+fn read_worktree_state(wrepo: &Repository, wt: &mut WorktreeInfo) {
+    // 기존 수집 함수를 재사용하려고 임시 RepoInfo 에 읽고 필요한 값만 옮긴다
+    let mut tmp = RepoInfo::default();
+    let head = read_head(wrepo, &mut tmp).ok().flatten();
+    let up = read_upstream(wrepo, &mut tmp).ok().flatten();
+    if let (Some(h), Some(u)) = (head, up) {
+        if let Ok((a, b)) = wrepo.graph_ahead_behind(h, u) {
+            tmp.ahead = a;
+            tmp.behind = b;
+        }
+    }
+    let _ = read_statuses(wrepo, &mut tmp);
+    wt.branch = tmp.branch;
+    wt.upstream = tmp.upstream;
+    wt.ahead = tmp.ahead;
+    wt.behind = tmp.behind;
+    wt.modified = tmp.modified;
+    wt.untracked = tmp.untracked;
+    wt.conflicted = tmp.conflicted;
 }
 
 fn count_stashes(repo: &mut Repository) -> Result<usize, git2::Error> {

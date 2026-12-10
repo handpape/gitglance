@@ -56,6 +56,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         DetailTab::Branches => draw_branch_list(frame, r, d, body),
         DetailTab::Commits => draw_commit_list(frame, app, r, d, body),
         DetailTab::Stash => draw_stash(frame, app, d, body),
+        DetailTab::Worktrees => super::worktrees::draw_list(frame, r, d, body),
     }
     draw_not_pushed(frame, app, r, not_pushed);
     frame.render_widget(key_hints(&KEYS, keys.width), keys);

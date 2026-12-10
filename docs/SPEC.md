@@ -19,7 +19,11 @@
   - 한 줄에 하나, 그 파일이 있는 폴더 기준 상대 경로. glob 허용 (`*` 는 `/` 를 넘지 않음, `**` 는 여러 단계).
   - 빈 줄·`#` 주석 무시. 앞의 `/`·`./`, 뒤의 `/` 는 무시. 잘못된 패턴 줄은 조용히 건너뛴다.
   - 루트와 그 아래 저장소 아닌 폴더의 파일만 읽는다 (저장소 안으로는 내려가지 않으므로).
-- bare 저장소와 worktree(`.git`이 파일인 경우)도 인식하되, worktree는 원 저장소와 별개 행으로 표시한다.
+- bare 저장소와 linked worktree(`.git`이 파일인 경우)도 인식한다.
+  - linked worktree는 **원 저장소 행에 묶는다**: 원 저장소의 `worktrees` 목록에 들어가고 따로 행을 만들지 않는다.
+  - 원 저장소가 스캔 대상에 없을 때만(루트 밖·ignore 등) worktree를 별개 행으로 보여준다.
+  - 원 저장소 안에 있는 worktree(예: `.claude/worktrees/…`)도 `git worktree list` 기준으로 잡힌다 (폴더 탐색으로 찾지 않음).
+  - submodule(`.git` 파일이 `.git/modules/…`를 가리킴)은 묶지 않는다.
 - 경로 표시는 홈 디렉터리를 `~`로 줄인다.
 
 ## 3. 저장소마다 수집하는 정보 (`RepoInfo`)
@@ -41,6 +45,7 @@
 | `last_commit` | 가장 최근 커밋: 제목, 시각 | HEAD |
 | `last_activity` | 마지막 커밋 시각과 작업 트리 파일 최종 수정 시각 중 늦은 것 | 커밋 + 파일 mtime |
 | `activity_14d` | 최근 14일 일별 커밋 수 (모든 로컬 브랜치, 중복 제거) | revwalk |
+| `worktrees` | linked worktree 목록 (원 저장소에서만, 메인 작업 트리 제외): 이름, 경로, 브랜치, modified/untracked/conflicted, upstream·ahead/behind, `missing`(폴더 없음, prune 대상), `locked` | git2 `worktrees()` + 각 worktree 열기 |
 | `error` | 읽기 실패 시 메시지 (행은 표시하되 상태는 `! error`) | |
 
 성능 목표: 저장소 30개를 1초 안에 스캔. 저장소별로 병렬 처리 (스레드 풀 또는 `std::thread::scope`).
@@ -63,6 +68,7 @@ diff 줄 수(+/-)와 `activity_14d`는 비싸므로 **상세 화면을 열 때 �
 - **Stale**은 상태와 별개인 플래그다: `last_activity`가 `stale_days`(기본 21일)보다 오래됨. 표의 LAST 칸을 주황색으로 칠한다.
 - 원격이 아예 없는 저장소는 Unpushed로 보지 않고 BRANCH 옆에 `(local)`을 붙인다.
 - upstream 없는 **다른** 로컬 브랜치가 있으면 Unpushed 필터에 포함한다 (현재 브랜치가 깨끗해도).
+- **worktree 주의**: linked worktree 중 하나라도 `modified + untracked + conflicted > 0`, `ahead > 0`, 또는 `missing`이면 원 저장소에 주의 표시(WT 칸 `⎇N!`)를 한다. STATUS 칸·필터 탭 개수는 바꾸지 않는다 (원 저장소 자신의 상태만).
 
 ### 필터 탭
 
@@ -94,6 +100,7 @@ diff 줄 수(+/-)와 `activity_14d`는 비싸므로 **상세 화면을 열 때 �
 | 셸로 열기 `t` | TUI를 잠시 내리고 `$SHELL`을 해당 경로에서 실행, 종료하면 복귀 |
 | lazygit `g` | 설치돼 있으면 TUI를 잠시 내리고 `lazygit -p <path>` 실행 후 복귀. 없으면 Log에 안내 |
 | 경로 복사 `y` | `pbcopy`로 경로를 클립보드에 |
+| worktree 보기 `5` (상세) | Worktrees 탭. 이 탭에서 `o`·`t`·`g`·`y` 는 저장소 대신 **선택한 worktree 경로**를 대상으로 한다 (폴더가 없는 worktree는 Log 안내만). 정리(`git worktree prune`)·삭제 같은 쓰기 작업은 이번 단계에 넣지 않는다 |
 | push `p` (상세 화면) | 현재 브랜치 push. 확인 팝업 → `git push` (upstream 없으면 `git push -u origin <branch>`) |
 | 일괄 push `P` | 화면 3 팝업. 기본 선택: upstream이 있고 ahead > 0인 저장소. upstream 없는 브랜치는 기본 해제 |
 | 병합된 브랜치 삭제 `d` (상세) | 현재 브랜치에 병합된 로컬 브랜치 목록 확인 팝업 → `git branch -d`. `main`/`master`/현재 브랜치는 제외 |

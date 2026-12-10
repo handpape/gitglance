@@ -3,7 +3,7 @@ source: src/ui/mod.rs
 expression: render(&app).backend()
 ---
 "  gitglance   ›  keybar  main  ↑2  ↓0 · origin/main                                                                                      ✎ 4 changes  ≡ 1 stash "
-"  1 Changes     2 Branches     3 Commits     4 Stash                                                                                                            "
+"  1 Changes     2 Branches     3 Commits     4 Stash     5 Worktrees                                                                                            "
 "╭ Unstaged 3 ──────────────────────────╮ ╭ Diff · Cargo.toml ─────────────────────────────────────────────────────────────────────────────────────────── +1 −0 ╮"
 "│  M  src/vault.rs                +4 -1│ │@@ -9,6 +9,7 @@ [dependencies]                                                                                       │"
 "│  M  src/ui/menu.rs             +12 -7│ │   9   anyhow = "1"                                                                                                  │"

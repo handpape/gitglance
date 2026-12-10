@@ -108,7 +108,7 @@ default_sort = "activity"    # activity | status | name
 |---|---|
 | `⇥` / `⇧⇥` | 패널 전환 (Unstaged → Staged → Branches → Diff) |
 | `↑↓` `j k`, `PgUp` `PgDn` | 이동 · diff 스크롤 |
-| `1`–`4` | 탭: Changes · Branches · Commits · Stash |
+| `1`–`5` | 탭: Changes · Branches · Commits · Stash · Worktrees (Worktrees 탭에선 `o`·`t`·`g`·`y` 가 선택한 worktree 대상) |
 | `space` | stage / unstage (확인 팝업) |
 | `p` | 현재 브랜치 push (확인 팝업, upstream 없으면 `-u origin`) |
 | `d` | 병합된 브랜치 삭제 (확인 팝업, `git branch -d`) |

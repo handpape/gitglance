@@ -263,6 +263,7 @@ impl Action {
                 KeyCode::Char('2') => Some(Action::SetDetailTab(DetailTab::Branches)),
                 KeyCode::Char('3') => Some(Action::SetDetailTab(DetailTab::Commits)),
                 KeyCode::Char('4') => Some(Action::SetDetailTab(DetailTab::Stash)),
+                KeyCode::Char('5') => Some(Action::SetDetailTab(DetailTab::Worktrees)),
                 KeyCode::Char('r') => Some(Action::Rescan),
                 KeyCode::Char('f') => Some(Action::FetchAll),
                 KeyCode::Char('p') => Some(Action::AskPush),

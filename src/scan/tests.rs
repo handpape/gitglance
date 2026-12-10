@@ -360,7 +360,6 @@ fn discover_rules() {
             "old/archive/r",
             "server.git",
             "top",
-            "top-wt"
         ]
     );
 
@@ -377,10 +376,136 @@ fn discover_rules() {
     let found = discover(&[root.to_path_buf()], &o).unwrap();
     assert!(!names(root, &found).contains(&"old/archive/r".to_string()));
 
-    // worktree 는 원 저장소와 별개 항목으로 읽힌다
+    // worktree 는 원 저장소 행에 묶인다 (SPEC 2장)
+    let top = collect(&root.join("top"));
+    assert_eq!(top.worktrees.len(), 1);
+    assert_eq!(top.worktrees[0].branch, "wt");
+    // worktree 자체를 열어도 읽히고, 그쪽엔 worktree 목록이 없다
     let wt = collect(&root.join("top-wt"));
     assert_eq!(wt.error, None);
     assert_eq!(wt.branch, "wt");
+    assert!(wt.worktrees.is_empty());
+}
+
+#[test]
+fn worktrees_are_collected_on_main_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_remote, clone) = with_remote(tmp.path());
+    // 원 저장소 안 (.claude/worktrees/…) 과 옆 폴더에 하나씩
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            ".claude/worktrees/inside",
+            "-b",
+            "inside",
+        ],
+    );
+    let side = tmp.path().join("side");
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            side.to_str().unwrap(),
+            "-b",
+            "side",
+        ],
+    );
+    let gone = tmp.path().join("gone");
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            gone.to_str().unwrap(),
+            "-b",
+            "gone",
+        ],
+    );
+    git(&clone, &["worktree", "lock", gone.to_str().unwrap()]);
+    fs::remove_dir_all(&gone).unwrap();
+
+    // side: 커밋 하나 + 수정 + untracked, upstream 을 main 으로
+    commit_file(&side, "s.txt", "s\n", "side work");
+    git(&side, &["branch", "-q", "--set-upstream-to", "origin/main"]);
+    fs::write(side.join("a.txt"), "changed\n").unwrap();
+    fs::write(side.join("new.txt"), "n\n").unwrap();
+
+    let r = collect(&clone);
+    assert_eq!(r.error, None);
+    // 원 저장소는 .claude 폴더가 untracked 로 보일 뿐, worktree 변경이 섞이지 않는다
+    assert_eq!(r.modified, 0);
+    let by = |b: &str| r.worktrees.iter().find(|w| w.branch == b).cloned();
+    assert_eq!(r.worktrees.len(), 3, "{:?}", r.worktrees);
+
+    let inside = by("inside").expect("inside worktree");
+    assert!(!inside.missing && !inside.is_dirty() && !inside.needs_attention());
+
+    let s = by("side").expect("side worktree");
+    assert_eq!((s.modified, s.untracked, s.ahead), (1, 1, 1));
+    assert_eq!(s.upstream.as_deref(), Some("origin/main"));
+    assert!(s.needs_attention());
+
+    let g = r
+        .worktrees
+        .iter()
+        .find(|w| w.missing)
+        .expect("missing worktree");
+    assert!(g.locked);
+    assert_eq!(g.name, "gone");
+    assert_eq!(g.branch, "gone");
+    assert!(g.needs_attention());
+}
+
+#[test]
+fn worktree_rows_fold_only_when_main_is_scanned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    repo_with_commit(&a.join("main"));
+    fs::create_dir_all(&b).unwrap();
+    let wt = b.join("wt");
+    git(
+        &a.join("main"),
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"],
+    );
+    // 둘 다 스캔하면 worktree 행은 빠진다
+    let both = discover(&[a.clone(), b.clone()], &opts(3)).unwrap();
+    assert_eq!(both, vec![a.join("main").canonicalize().unwrap()]);
+    // 원 저장소가 스캔 밖이면 worktree 가 행으로 남는다
+    let only_b = discover(&[b.clone()], &opts(3)).unwrap();
+    assert_eq!(only_b, vec![wt.canonicalize().unwrap()]);
+}
+
+#[test]
+fn submodule_is_not_folded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = tmp.path().join("lib");
+    repo_with_commit(&lib);
+    let app = tmp.path().join("app");
+    repo_with_commit(&app);
+    git(
+        &app,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            lib.to_str().unwrap(),
+            "deps/lib",
+        ],
+    );
+    let sub = app.join("deps/lib");
+    assert!(sub.join(".git").is_file());
+    assert_eq!(super::linked_worktree_main(&sub), None);
+    // 원 저장소 쪽에서도 submodule 은 worktree 로 세지 않는다
+    assert!(collect(&app).worktrees.is_empty());
 }
 
 #[test]

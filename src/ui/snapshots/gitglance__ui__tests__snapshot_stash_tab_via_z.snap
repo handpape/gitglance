@@ -3,7 +3,7 @@ source: src/ui/mod.rs
 expression: render(&app).backend()
 ---
 "  gitglance   ›  keybar  main  ↑2  ↓0 · origin/main                                                                                      ✎ 4 changes  ≡ 1 stash "
-"  1 Changes     2 Branches     3 Commits     4 Stash                                                                                                            "
+"  1 Changes     2 Branches     3 Commits     4 Stash     5 Worktrees                                                                                            "
 "╭ Stash 1 ─────────────────────────────────────────────╮ ╭ Stash diff ─────────────────────────────────────────────────────────────────────────────────────────╮"
 "│ stash@{0}  WIP on main: 91be0d4 refactor: split…  6h │ │src/ui/menu.rs                                                                                       │"
 "│                                                      │ │@@ -12,4 +12,5 @@ fn build_menu() {                                                                  │"

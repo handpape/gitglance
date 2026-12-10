@@ -52,7 +52,25 @@ pub fn discover(roots: &[PathBuf], opts: &DiscoverOptions) -> Result<Vec<PathBuf
     }
     let mut seen = std::collections::HashSet::new();
     found.retain(|p| seen.insert(p.clone()));
+    // linked worktree 는 원 저장소가 목록에 있으면 그 행에 묶이므로 뺀다 (SPEC 2장)
+    found.retain(|p| linked_worktree_main(p).is_none_or(|main| !seen.contains(&main)));
     Ok(found)
+}
+
+/// `dir` 이 linked worktree 면 원 저장소 폴더(정규화)를 돌려준다.
+/// `.git` 파일의 `gitdir:` 이 가리키는 폴더에 `commondir` 파일이 있어야 worktree 다
+/// (submodule 의 `.git/modules/…` 에는 없다). bare 원 저장소면 그 폴더 자체.
+pub fn linked_worktree_main(dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
+    let gitdir = dir.join(gitdir);
+    let common = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    let common = gitdir.join(common.trim()).canonicalize().ok()?;
+    if common.file_name().is_some_and(|n| n == ".git") {
+        common.parent().map(Path::to_path_buf)
+    } else {
+        Some(common)
+    }
 }
 
 fn build_ignore(patterns: &[String]) -> Result<GlobSet> {
